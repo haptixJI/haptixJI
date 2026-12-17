@@ -1,18 +1,24 @@
-> **Note:** this is a copy of [VODKA](https://github.com/skuza-oss/vodka) by skuza, maintained here with further changes. See [NOTICE.md](NOTICE.md) for details. Licensed under GPL-3.0-or-later.
+# haptixJI
 
-# VODKA
+haptixJI is a Windows launcher and engine for running an Xbox Series title on an NVIDIA PC, built to be easy to install and to keep your video memory under control.
 
-**[💬 Join VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)** · **[☕ Support on Ko-fi](https://ko-fi.com/skuza)**
+**This repository and its releases contain no original game files, game code, game assets, saves, caches, or proprietary SDK binaries.** Supply your own copy of the Xbox Series title. The project is independent of the game's developer and publisher. The layer uses replacement HLSL written by hand or adapted from the layer's own shader translation output. See `shaders/replace/README.md` in the source tree.
 
-VODKA (by **skuza**) is a high-performance standalone Windows x64 fork of `larp`, an Xbox Series compatibility layer. It runs the title from a copy you supply and focuses on pushing rendered frame rates, VRAM stability, and effortless PC setup.
+## Get it
 
-**This repository and its release ZIP contain no original game files, game code, game assets, saves, caches, or proprietary SDK binaries.** Supply your own copy of the Xbox Series title. The project is independent of the game's developer and publisher. The layer uses replacement HLSL written by hand or adapted from the layer's own shader translation output. See `shaders/replace/README.md` in the source tree.
+Open the **Releases** page, download `MyLauncher-Setup.exe` and run it. It installs haptixJI with everything it needs, adds Start menu and desktop shortcuts, and can be removed from Windows Settings. Windows may warn that the program is unsigned: choose *More info*, then *Run anyway*. Compare the file with `SHA256SUMS.txt` on the same page if you want to be sure.
 
-## Community & support
+## What haptixJI adds
 
-- Chat, help and news: [VODKA on Fluxer](https://fluxer.gg/KWtkSeP9)
-- Support development: [Ko-fi](https://ko-fi.com/skuza)
-- Mirror (code and releases, used by the launcher when GitHub is down): [git.gtahub.st/skuza/vodka](https://git.gtahub.st/skuza/vodka)
+- **Its own launcher** (`mylauncher/`): a green, dark interface with a resolution picker, a graphics card with a live video-memory estimate, a setup checklist and one-click play. It is written from scratch in Python.
+- **Video-memory help for 10 GB cards:** suggests a texture streaming limit where the engine sets none by itself.
+- **Speed experiments** you can switch on one at a time and measure with the built-in Profile run.
+- **Saved pipelines survive updates:** the engine version is pinned (`mylauncher/ENGINE_TAG`) so an update does not make you compile pipelines again.
+- Notes on what limits frame rate and video memory: [docs/FPS-NOTES.md](docs/FPS-NOTES.md). Launcher details: [mylauncher/README.md](mylauncher/README.md).
+
+## Engine reference
+
+The rest of this page documents the engine the launcher runs, from the original VODKA documentation (see [NOTICE.md](NOTICE.md) and the credits at the end). The install steps in it are for the original VODKA packages; for haptixJI use **Get it** above.
 
 ## Requirements
 
