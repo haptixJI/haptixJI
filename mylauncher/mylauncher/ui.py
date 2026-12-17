@@ -17,6 +17,11 @@ from .launch import (
     PREPARE_MODES,
     LaunchError,
     Command,
+    NVPROFILE_MEANINGS,
+    NVPROFILE_NEEDS_ADMIN,
+    nvprofile_command,
+    nvprofile_elevated_command,
+    profile_log_path,
     play_command,
     prepare_shaders_command,
 )
@@ -42,6 +47,7 @@ class App(ctk.CTk):
             on_line=lambda s: self.lines.put(("line", s)),
             on_exit=lambda c: self.lines.put(("exit", c)),
         )
+        self._after_exit = None  # called with the exit code once, then cleared
         self.vars: dict[str, tk.Variable] = {}
         self.option_vars: dict[str, tk.StringVar] = {}
 
@@ -125,8 +131,15 @@ class App(ctk.CTk):
         ):
             ctk.CTkCheckBox(checks, text=text, variable=self._var(name)).grid(row=i // 3, column=i % 3, sticky="w", padx=8, pady=4)
 
+        measure = ctk.CTkFrame(tab, fg_color="transparent")
+        measure.grid(row=5, column=0, columnspan=3, sticky="w", padx=PAD, pady=(0, 4))
+        ctk.CTkCheckBox(measure, text="Profile run (write a timing report)", variable=self._var("profile_run")).pack(side="left", padx=8)
+        ctk.CTkCheckBox(measure, text="Detailed", variable=self._var("profile_detail")).pack(side="left", padx=8)
+        self.nv_btn = ctk.CTkButton(measure, text="NVIDIA driver setup", width=150, command=self._nvprofile)
+        self.nv_btn.pack(side="left", padx=(24, 8))
+
         buttons = ctk.CTkFrame(tab, fg_color="transparent")
-        buttons.grid(row=5, column=0, columnspan=3, sticky="w", padx=PAD, pady=20)
+        buttons.grid(row=6, column=0, columnspan=3, sticky="w", padx=PAD, pady=20)
         self.play_btn = ctk.CTkButton(buttons, text="Play", width=140, height=40, command=self._play)
         self.play_btn.pack(side="left", padx=6)
         ctk.CTkLabel(buttons, text="Shader preparation").pack(side="left", padx=(24, 6))
@@ -137,7 +150,7 @@ class App(ctk.CTk):
         self.stop_btn.pack(side="left")
 
         self.status = ctk.CTkLabel(tab, text="Ready.", anchor="w", justify="left", wraplength=800)
-        self.status.grid(row=6, column=0, columnspan=3, sticky="w", padx=PAD)
+        self.status.grid(row=7, column=0, columnspan=3, sticky="w", padx=PAD)
 
     def _build_settings(self, tab) -> None:
         top = ctk.CTkFrame(tab, fg_color="transparent")
@@ -199,17 +212,19 @@ class App(ctk.CTk):
 
     def _busy(self, busy: bool) -> None:
         state = "disabled" if busy else "normal"
-        for b in (self.play_btn, self.prep_btn, self.install_btn):
+        for b in (self.play_btn, self.prep_btn, self.install_btn, self.nv_btn):
             b.configure(state=state)
 
     def _run(self, build) -> None:
         if self.runner.running:
+            self._after_exit = None
             return
         try:
             config = self._collect()
             cfg.save(config)
             command: Command = build(config)
         except LaunchError as e:
+            self._after_exit = None
             self.status.configure(text=str(e))
             messagebox.showerror(APP_NAME, str(e))
             return
@@ -219,6 +234,7 @@ class App(ctk.CTk):
         try:
             self.runner.start(command)
         except OSError as e:
+            self._after_exit = None
             self.status.configure(text=f"Could not start: {e}")
             return
         self._busy(True)
@@ -227,7 +243,33 @@ class App(ctk.CTk):
     def _play(self) -> None:
         if self.option_vars:
             self._save_settings(quiet=True)
+        self._after_exit = self._play_done
         self._run(lambda c: play_command(c, self.options))
+
+    def _play_done(self, code: int) -> None:
+        if self.config_.profile_run:
+            self.status.configure(text=f"Finished with code {code}. Timing report: {profile_log_path(self.config_)}")
+
+    def _nvprofile(self) -> None:
+        self._after_exit = self._nvprofile_done
+        self._run(lambda c: nvprofile_command(c))
+
+    def _nvprofile_done(self, code: int) -> None:
+        meaning = NVPROFILE_MEANINGS.get(code, f"Unexpected result (code {code}).")
+        self.status.configure(text=meaning)
+        if code == NVPROFILE_NEEDS_ADMIN and messagebox.askyesno(
+            APP_NAME, meaning + "\n\nAsk Windows for administrator rights and try again?"
+        ):
+            self._after_exit = self._nvprofile_elevated_done
+            self._run(lambda c: nvprofile_elevated_command(c))
+
+    def _nvprofile_elevated_done(self, code: int) -> None:
+        # Check again without elevation: the elevated window's result is not visible.
+        self._after_exit = self._nvprofile_recheck_done
+        self._run(lambda c: nvprofile_command(c))
+
+    def _nvprofile_recheck_done(self, code: int) -> None:
+        self.status.configure(text=NVPROFILE_MEANINGS.get(code, f"Unexpected result (code {code})."))
 
     def _prepare(self) -> None:
         self._run(lambda c: prepare_shaders_command(c, self.options))
@@ -285,6 +327,10 @@ class App(ctk.CTk):
                     self.status.configure(text=f"Finished with code {payload}.")
                     self._busy(False)
                     self._refresh_runtimes()
+                    done, self._after_exit = self._after_exit, None
+                    if done is not None:
+                        done(int(payload))
+
         except queue.Empty:
             pass
         self.after(100, self._drain)

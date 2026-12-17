@@ -135,3 +135,41 @@ def test_runtimes(tmp_path):
     assert cmd.argv[-2:] == ["-Components", ",".join(runtimes.DEFAULT_COMPONENTS)]
     with pytest.raises(launch.LaunchError):
         runtimes.install_command(c.engine_dir, ("Bogus",))
+
+
+def test_profile_run_sets_log_env(tmp_path):
+    c = make_install(tmp_path)
+    c.profile_run = True
+    env = launch.play_command(c, OPTIONS, base={"LARP_CARD_TIMES": "0"}).env
+    assert env["LARP_CARD_TIMES"] == "1"
+    assert env["LARP_LOG"] == "info"
+    assert Path(env["LARP_LOG_FILE"]).is_absolute()
+    assert env["LARP_LOG_FILE"] == str(launch.profile_log_path(c))
+    c.profile_detail = True
+    assert launch.play_command(c, OPTIONS, base={}).env["LARP_LOG"] == "info,larp=debug"
+
+
+def test_profile_off_removes_stale_env(tmp_path):
+    c = make_install(tmp_path)
+    env = launch.play_command(c, OPTIONS, base={"LARP_CARD_TIMES": "1", "LARP_LOG_FILE": "x"}).env
+    assert "LARP_CARD_TIMES" not in env and "LARP_LOG_FILE" not in env
+
+
+def test_extra_env_can_override_profile(tmp_path):
+    c = make_install(tmp_path)
+    c.profile_run = True
+    c.extra_env = "LARP_LOG_FILE=C:\\mine.txt"
+    assert launch.play_command(c, OPTIONS, base={}).env["LARP_LOG_FILE"] == "C:\\mine.txt"
+
+
+def test_nvprofile_commands(tmp_path):
+    c = make_install(tmp_path)
+    plain = launch.nvprofile_command(c, base={})
+    assert plain.argv[1:] == ["nvprofile"]
+    admin = launch.nvprofile_elevated_command(c)
+    assert admin.argv[0] == "powershell.exe"
+    assert "-Verb RunAs" in admin.argv[-1] and "nvprofile" in admin.argv[-1]
+    c.engine_dir = ""
+    with pytest.raises(launch.LaunchError):
+        launch.nvprofile_command(c)
+    assert set(launch.NVPROFILE_MEANINGS) == {0, 1, 2, 3}

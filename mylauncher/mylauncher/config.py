@@ -34,6 +34,10 @@ class Config:
     stream_budget_mb: int = 0         # 0 means leave it to the engine
     card_budget_mb: int = 0
 
+    # Measuring: write the engine's timing report to a file you can send back.
+    profile_run: bool = False
+    profile_detail: bool = False      # also the per-reason wait breakdown (bigger file)
+
     # For testing: extra environment variables (one KEY=VALUE per line) and
     # extra arguments for the game.
     extra_env: str = ""

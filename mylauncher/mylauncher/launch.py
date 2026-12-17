@@ -44,7 +44,18 @@ _FIXED_ENV = (
     "LARP_NO_TEARING",
     "LARP_VSYNC",
     "LARP_ASYNC_COMPUTE",
+    "LARP_CARD_TIMES",
+    "LARP_LOG_FILE",
 )
+
+# What `vodka.exe nvprofile` answers with.
+NVPROFILE_MEANINGS = {
+    0: "The NVIDIA driver profile is set. Nothing more to do.",
+    1: "The profile could not be written. Try again as administrator.",
+    2: "Needs administrator rights to change the driver profile.",
+    3: "Nothing to do: this PC has no NVIDIA card (or the engine runs under Wine).",
+}
+NVPROFILE_NEEDS_ADMIN = 2
 
 _ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -169,8 +180,20 @@ def build_env(
             raise LaunchError(f"Unknown resolution: {config.resolution}.")
         env[resolution.env] = config.resolution
 
+    if config.profile_run:
+        env["LARP_CARD_TIMES"] = "1"
+        env["LARP_LOG_FILE"] = str(profile_log_path(config))
+        if config.profile_detail:
+            env["LARP_LOG"] = "info,larp=debug"
+
     env.update(parse_extra_env(config.extra_env))
     return env
+
+
+def profile_log_path(config: Config) -> Path:
+    """Where a profile run writes its report. Absolute, as the engine needs,
+    and outside the engine's own folder."""
+    return (config.effective_data_dir() / "profile-log.txt").resolve()
 
 
 def _changed(env: dict[str, str], base: dict[str, str]) -> list[str]:
@@ -222,4 +245,41 @@ def prepare_shaders_command(
         cwd=str(engine.parent),
         title="Prepare shaders",
         notes=_changed(env, dict(os.environ if base is None else base)),
+    )
+
+
+def _engine_only(config: Config) -> Path:
+    """The engine program alone: the driver setup does not need the game folder."""
+    if not config.engine_dir.strip():
+        raise LaunchError(f"Choose the folder that contains {ENGINE_EXE}.")
+    engine = Path(config.engine_dir) / ENGINE_EXE
+    if not engine.is_file():
+        raise LaunchError(f"{ENGINE_EXE} was not found in {config.engine_dir}.")
+    return engine
+
+
+def nvprofile_command(config: Config, base: dict[str, str] | None = None) -> Command:
+    """Raises the NVIDIA driver's shader heap for the engine. Without it, cards
+    with 8 GB can lose the device (0x887A0005)."""
+    engine = _engine_only(config)
+    return Command(
+        argv=[str(engine), "nvprofile"],
+        env=dict(os.environ if base is None else base),
+        cwd=str(engine.parent),
+        title="NVIDIA driver setup",
+    )
+
+
+def nvprofile_elevated_command(config: Config) -> Command:
+    """The same, asking Windows for administrator rights (a prompt appears).
+    An elevated window's output cannot be captured, so the result is checked
+    by running the plain command again afterwards."""
+    engine = _engine_only(config)
+    quoted = str(engine).replace("'", "''")
+    script = f"Start-Process -FilePath '{quoted}' -ArgumentList 'nvprofile' -Verb RunAs -Wait"
+    return Command(
+        argv=["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+        env=dict(os.environ),
+        cwd=str(engine.parent),
+        title="NVIDIA driver setup (administrator)",
     )
