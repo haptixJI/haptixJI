@@ -1,0 +1,727 @@
+{
+ "version": 1,
+ "settings": [
+  {
+   "key": "resolution",
+   "group": "Display",
+   "label": "Resolution",
+   "description": "Size the game renders its output at. Applied when the game starts.",
+   "env": "LARP_RESOLUTION",
+   "applies": "restart",
+   "choices": [
+    "3840x2400",
+    "3840x2160",
+    "3440x1440",
+    "2560x1600",
+    "2560x1440",
+    "1920x1200",
+    "1920x1080",
+    "1680x1050",
+    "1664x936",
+    "1280x800",
+    "1280x720"
+   ]
+  },
+  {
+   "key": "display_mode",
+   "group": "Display",
+   "label": "Window mode",
+   "description": "Borderless fills the screen; windowed uses a normal window.",
+   "env": "LARP_DISPLAY_MODE",
+   "applies": "now",
+   "choices": [
+    "borderless",
+    "windowed"
+   ]
+  },
+  {
+   "key": "frame_rate",
+   "group": "Display",
+   "label": "Frame-rate cap",
+   "description": "Frame rate the game aims for.",
+   "env": "LARP_FRAME_RATE",
+   "applies": "now",
+   "choices": [
+    "20",
+    "30",
+    "40",
+    "60"
+   ]
+  },
+  {
+   "key": "sync_interval",
+   "group": "Display",
+   "label": "Sync interval",
+   "description": "How many display refreshes pass per frame when syncing.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "1",
+    "2",
+    "3",
+    "4"
+   ]
+  },
+  {
+   "key": "hdr",
+   "group": "Display",
+   "label": "HDR10 output",
+   "description": "Needs Windows HDR to be turned on for your display.",
+   "env": "LARP_HDR",
+   "applies": "restart",
+   "choices": [
+    "off",
+    "on"
+   ]
+  },
+  {
+   "key": "hdr_peak_brightness",
+   "group": "Display",
+   "label": "HDR peak brightness",
+   "description": "Peak brightness in nits used for HDR output.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "400",
+    "500",
+    "600",
+    "700",
+    "800",
+    "900",
+    "1000",
+    "1100",
+    "1200",
+    "1300",
+    "1400",
+    "1500",
+    "1600",
+    "1700",
+    "1800",
+    "1900",
+    "2000",
+    "2500",
+    "3000",
+    "4000"
+   ]
+  },
+  {
+   "key": "hdr_black_level",
+   "group": "Display",
+   "label": "HDR black level",
+   "description": "HDR black level, 0 to 100.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "0",
+    "5",
+    "10",
+    "15",
+    "20",
+    "25",
+    "30",
+    "35",
+    "40",
+    "45",
+    "50",
+    "55",
+    "60",
+    "65",
+    "70",
+    "75",
+    "80",
+    "85",
+    "90",
+    "95",
+    "100"
+   ]
+  },
+  {
+   "key": "hdr_brightness",
+   "group": "Display",
+   "label": "HDR brightness",
+   "description": "Overall HDR brightness, 0 to 100.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "0",
+    "5",
+    "10",
+    "15",
+    "20",
+    "25",
+    "30",
+    "35",
+    "40",
+    "45",
+    "50",
+    "55",
+    "60",
+    "65",
+    "70",
+    "75",
+    "80",
+    "85",
+    "90",
+    "95",
+    "100"
+   ]
+  },
+  {
+   "key": "hdr_paper_white",
+   "group": "Display",
+   "label": "HDR HUD brightness",
+   "description": "Brightness of the HUD and overlays on an HDR display, in nits.",
+   "env": "LARP_HDR_PAPER_WHITE",
+   "applies": "now",
+   "choices": [
+    "80",
+    "100",
+    "120",
+    "150",
+    "180",
+    "203",
+    "250",
+    "300",
+    "400",
+    "500"
+   ]
+  },
+  {
+   "key": "upscaler",
+   "group": "Upscaling and frame generation",
+   "label": "Upscaler",
+   "description": "What upscales the image. Off leaves the game's own upscaler.",
+   "env": "LARP_UPSCALER",
+   "applies": "now",
+   "choices": [
+    "off",
+    "dlss",
+    "fsr",
+    "xess"
+   ]
+  },
+  {
+   "key": "upscaler_mode",
+   "group": "Upscaling and frame generation",
+   "label": "Upscaler mode",
+   "description": "Quality gives a sharper picture, performance a faster one. Native (no scaling) is for the Series X preset.",
+   "env": "LARP_UPSCALER_SCALE",
+   "applies": "now",
+   "choices": [
+    "native",
+    "ultra quality",
+    "quality",
+    "balanced",
+    "performance",
+    "ultra performance"
+   ]
+  },
+  {
+   "key": "upscaler_sharpening",
+   "group": "Upscaling and frame generation",
+   "label": "Upscaler sharpening",
+   "description": "Sharpening applied after upscaling: off, then 0.1 up to 1.",
+   "env": "LARP_SHARPENING",
+   "applies": "now",
+   "choices": [
+    "off",
+    "0.1",
+    "0.2",
+    "0.3",
+    "0.4",
+    "0.5",
+    "0.6",
+    "0.7",
+    "0.8",
+    "0.9",
+    "1"
+   ]
+  },
+  {
+   "key": "upscaler_sharpener",
+   "group": "Upscaling and frame generation",
+   "label": "DLSS sharpener",
+   "description": "Which sharpening filter runs on DLSS output.",
+   "env": "LARP_SHARPENER",
+   "applies": "now",
+   "choices": [
+    "rcas",
+    "cas"
+   ]
+  },
+  {
+   "key": "ray_reconstruction",
+   "group": "Upscaling and frame generation",
+   "label": "Ray Reconstruction",
+   "description": "DLSS Ray Reconstruction (NVIDIA RTX cards).",
+   "env": "LARP_RR",
+   "applies": "now",
+   "choices": [
+    "off",
+    "on"
+   ]
+  },
+  {
+   "key": "neural_rendering",
+   "group": "Upscaling and frame generation",
+   "label": "Neural Rendering",
+   "description": "Experimental DLSS 5 neural rendering on the finished picture.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "off",
+    "on"
+   ]
+  },
+  {
+   "key": "neural_rendering_scale",
+   "group": "Upscaling and frame generation",
+   "label": "Neural Rendering resolution",
+   "description": "Resolution its model works at, as a part of the picture.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "100%",
+    "75%",
+    "50%",
+    "25%"
+   ]
+  },
+  {
+   "key": "frame_generation",
+   "group": "Upscaling and frame generation",
+   "label": "Frame generation",
+   "description": "Extra generated frames per game frame.",
+   "env": "LARP_FRAME_GENERATION",
+   "applies": "now",
+   "choices": [
+    "off",
+    "2x",
+    "3x",
+    "4x"
+   ]
+  },
+  {
+   "key": "frame_generator",
+   "group": "Upscaling and frame generation",
+   "label": "Frame generator",
+   "description": "What generates the extra frames.",
+   "env": "LARP_FRAME_GENERATOR",
+   "applies": "now",
+   "choices": [
+    "dlss",
+    "fsr",
+    "xess"
+   ]
+  },
+  {
+   "key": "reflex",
+   "group": "Upscaling and frame generation",
+   "label": "NVIDIA Reflex",
+   "description": "Low-latency mode: off, on, or on with boost.",
+   "env": "LARP_REFLEX",
+   "applies": "now",
+   "choices": [
+    "off",
+    "on",
+    "boost"
+   ]
+  },
+  {
+   "key": "frame_warp",
+   "group": "Upscaling and frame generation",
+   "label": "Reflex 2 Frame Warp",
+   "description": "Experimental NVIDIA Frame Warp.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "off",
+    "on"
+   ]
+  },
+  {
+   "key": "frame_warp_reach",
+   "group": "Upscaling and frame generation",
+   "label": "Frame Warp reach",
+   "description": "Most Frame Warp turns a frame, in degrees.",
+   "env": "LARP_FRAME_WARP_MAX_DEG",
+   "applies": "now",
+   "choices": [
+    "1.0",
+    "1.5",
+    "1.9",
+    "2.5",
+    "3.0",
+    "4.0"
+   ]
+  },
+  {
+   "key": "scaling_mode",
+   "group": "Upscaling and frame generation",
+   "label": "Render scale (game's own)",
+   "description": "The game's own render scale, as a fraction of the output size.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "1/1",
+    "1/2",
+    "2/3",
+    "3/4",
+    "4/5",
+    "5/6",
+    "7/8",
+    "9/10",
+    "11/12",
+    "14/15",
+    "29/30"
+   ]
+  },
+  {
+   "key": "taa",
+   "group": "Upscaling and frame generation",
+   "label": "Temporal anti-aliasing",
+   "description": "The game's temporal anti-aliasing mode.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "0",
+    "1",
+    "2"
+   ]
+  },
+  {
+   "key": "texture_detail",
+   "group": "Quality",
+   "label": "Texture detail",
+   "description": "Loads streamed textures this many levels coarser, which saves video memory.",
+   "env": "LARP_TEXTURE_DETAIL",
+   "applies": "now",
+   "choices": [
+    "full",
+    "1 level down",
+    "2 levels down"
+   ]
+  },
+  {
+   "key": "draw_scale",
+   "group": "Quality",
+   "label": "Draw distance scale",
+   "description": "Lower is faster, higher shows farther.",
+   "env": "LARP_DRAW_SCALE",
+   "applies": "now",
+   "choices": [
+    "20%",
+    "30%",
+    "40%",
+    "50%",
+    "60%",
+    "70%",
+    "80%",
+    "90%",
+    "100%",
+    "125%",
+    "150%"
+   ]
+  },
+  {
+   "key": "motion_blur",
+   "group": "Quality",
+   "label": "Motion blur",
+   "description": "Motion blur on or off.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "off",
+    "on"
+   ]
+  },
+  {
+   "key": "motion_blur_limit",
+   "group": "Quality",
+   "label": "Motion blur limit",
+   "description": "Longest motion blur length.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "4",
+    "8",
+    "12",
+    "16",
+    "24",
+    "32"
+   ]
+  },
+  {
+   "key": "motion_blur_scale",
+   "group": "Quality",
+   "label": "Motion blur strength",
+   "description": "Motion blur strength multiplier.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "0.25",
+    "0.5",
+    "0.75",
+    "1",
+    "1.5",
+    "2"
+   ]
+  },
+  {
+   "key": "gamma",
+   "group": "Quality",
+   "label": "Gamma",
+   "description": "Gamma adjustment, 0 to 30.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "0",
+    "1",
+    "2",
+    "3",
+    "4",
+    "5",
+    "6",
+    "7",
+    "8",
+    "9",
+    "10",
+    "11",
+    "12",
+    "13",
+    "14",
+    "15",
+    "16",
+    "17",
+    "18",
+    "19",
+    "20",
+    "21",
+    "22",
+    "23",
+    "24",
+    "25",
+    "26",
+    "27",
+    "28",
+    "29",
+    "30"
+   ]
+  },
+  {
+   "key": "depth_of_field",
+   "group": "Screen effects",
+   "label": "Depth of field",
+   "description": "Off keeps everything in focus. Applies at the next start.",
+   "env": "LARP_DEPTH_OF_FIELD",
+   "applies": "restart",
+   "choices": [
+    "off",
+    "on"
+   ]
+  },
+  {
+   "key": "vignette",
+   "group": "Screen effects",
+   "label": "Vignette",
+   "description": "Off removes the darkened screen corners. Applies at the next start.",
+   "env": "LARP_VIGNETTE",
+   "applies": "restart",
+   "choices": [
+    "off",
+    "on"
+   ]
+  },
+  {
+   "key": "aim_vignette",
+   "group": "Screen effects",
+   "label": "Aim and speed vignette",
+   "description": "Off removes the extra darkening while aiming or moving fast.",
+   "env": "LARP_AIM_VIGNETTE",
+   "applies": "restart",
+   "choices": [
+    "off",
+    "on"
+   ]
+  },
+  {
+   "key": "dark_edges",
+   "group": "Screen effects",
+   "label": "Dark screen edges",
+   "description": "Off removes the dark gradients at the screen edges.",
+   "env": "LARP_DARK_EDGES",
+   "applies": "restart",
+   "choices": [
+    "off",
+    "on"
+   ]
+  },
+  {
+   "key": "heat_haze",
+   "group": "Screen effects",
+   "label": "Heat haze",
+   "description": "Off removes the heat shimmer distortion.",
+   "env": "LARP_HEAT_HAZE",
+   "applies": "restart",
+   "choices": [
+    "off",
+    "on"
+   ]
+  },
+  {
+   "key": "first_person",
+   "group": "Gameplay and world",
+   "label": "First-person view",
+   "description": "Switches the game's camera to first person.",
+   "env": "LARP_FIRST_PERSON",
+   "applies": "now",
+   "choices": [
+    "off",
+    "on"
+   ]
+  },
+  {
+   "key": "first_person_fov",
+   "group": "Gameplay and world",
+   "label": "First-person FOV",
+   "description": "Horizontal field of view in degrees at 16:9.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "70",
+    "71",
+    "72",
+    "73",
+    "74",
+    "75",
+    "76",
+    "77",
+    "78",
+    "79",
+    "80",
+    "81",
+    "82",
+    "83",
+    "84",
+    "85",
+    "86",
+    "87",
+    "88",
+    "89",
+    "90",
+    "91",
+    "92",
+    "93",
+    "94",
+    "95",
+    "96",
+    "97",
+    "98",
+    "99",
+    "100",
+    "101",
+    "102",
+    "103",
+    "104",
+    "105",
+    "106",
+    "107",
+    "108",
+    "109",
+    "110",
+    "111",
+    "112",
+    "113",
+    "114",
+    "115",
+    "116",
+    "117",
+    "118",
+    "119",
+    "120"
+   ]
+  },
+  {
+   "key": "crowd_density",
+   "group": "Gameplay and world",
+   "label": "Crowd density",
+   "description": "Number of pedestrians, as a percentage.",
+   "env": "LARP_CROWD_DENSITY",
+   "applies": "now",
+   "choices": [
+    "0%",
+    "10%",
+    "25%",
+    "40%",
+    "50%",
+    "65%",
+    "75%",
+    "85%",
+    "100%",
+    "125%",
+    "150%"
+   ]
+  },
+  {
+   "key": "traffic_density",
+   "group": "Gameplay and world",
+   "label": "Traffic density",
+   "description": "Number of vehicles on the road, as a percentage.",
+   "env": "LARP_TRAFFIC_DENSITY",
+   "applies": "now",
+   "choices": [
+    "0%",
+    "10%",
+    "25%",
+    "40%",
+    "50%",
+    "65%",
+    "75%",
+    "85%",
+    "100%",
+    "125%",
+    "150%"
+   ]
+  },
+  {
+   "key": "rain_fix",
+   "group": "Gameplay and world",
+   "label": "Rain fix",
+   "description": "Turns the rain fix on or off while the game runs.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "off",
+    "on"
+   ]
+  },
+  {
+   "key": "panel_scale",
+   "group": "Overlay",
+   "label": "Performance overlay size",
+   "description": "Size of the F9 performance overlay.",
+   "env": "LARP_PANEL_SCALE",
+   "applies": "now",
+   "choices": [
+    "75%",
+    "100%",
+    "125%",
+    "150%",
+    "200%"
+   ]
+  },
+  {
+   "key": "perf_alerts",
+   "group": "Overlay",
+   "label": "Performance alerts",
+   "description": "When the overlay warns about problems.",
+   "env": null,
+   "applies": "now",
+   "choices": [
+    "auto",
+    "always",
+    "off"
+   ]
+  }
+ ]
+}

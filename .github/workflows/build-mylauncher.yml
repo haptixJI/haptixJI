@@ -1,0 +1,29 @@
+name: Build launcher
+
+on:
+  push:
+    paths: ["mylauncher/**", ".github/workflows/build-mylauncher.yml"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: mylauncher
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pyinstaller pytest
+      - run: python -m pytest -q tests
+      - run: >
+          pyinstaller --noconsole --onefile --name MyLauncher
+          --collect-all customtkinter
+          --add-data "mylauncher/schema.json;mylauncher"
+          run_launcher.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyLauncher-windows
+          path: mylauncher/dist/MyLauncher.exe

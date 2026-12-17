@@ -1,0 +1,225 @@
+"""Building the command and environment that start the engine.
+
+The engine reads its options from environment variables and ``settings.ini``.
+Playing and preparing shaders share one environment on purpose: the engine's
+caches are keyed on some of these values, so preparing shaders with a
+different environment from the one used to play would leave the caches cold.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .branding import ENGINE_EXE
+from .config import Config
+from .paths import GAME_EXE
+from .schema import DEFAULT, Option
+
+CONSOLES = ("series-s", "series-x")
+PREPARE_MODES = ("fast", "balanced", "full")
+
+# Variables the launcher decides itself. A copy of one in the surrounding
+# environment is removed first, so a stale value cannot override the launcher.
+_FIXED_ENV = (
+    "LARP_LOG",
+    "LARP_GAME_DIR",
+    "LARP_CACHE_DIR",
+    "LARP_DATA_DIR",
+    "LARP_SHADER_REPLACE",
+    "LARP_DLSS_PATH",
+    "LARP_FSR_PATH",
+    "LARP_XESS_PATH",
+    "LARP_STREAMLINE_DIR",
+    "LARP_MFG_UNLOCKER",
+    "LARP_RT",
+    "LARP_ULTRAWIDE",
+    "LARP_LAZY_PIPELINES",
+    "LARP_PERF_OVERLAY",
+    "LARP_HIDE_PIPELINE_BANNER",
+    "LARP_NO_TEARING",
+    "LARP_VSYNC",
+    "LARP_ASYNC_COMPUTE",
+)
+
+_ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+class LaunchError(Exception):
+    """Something the user can fix before the engine can be started."""
+
+
+@dataclass
+class Command:
+    argv: list[str]
+    env: dict[str, str]
+    cwd: str
+    title: str = ""
+    notes: list[str] = field(default_factory=list)
+
+    def display(self) -> str:
+        return subprocess.list2cmdline(self.argv)
+
+
+def parse_extra_env(text: str) -> dict[str, str]:
+    """Environment variables from lines of ``KEY=VALUE``. Blank lines and lines
+    starting with ``#`` are skipped."""
+    out: dict[str, str] = {}
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        key = key.strip()
+        if not sep or not _ENV_KEY.match(key):
+            raise LaunchError(f"Extra environment variables, line {number}: write it as KEY=VALUE.")
+        out[key] = value.strip()
+    return out
+
+
+def split_args(text: str) -> list[str]:
+    """Extra arguments, split like a command line (quotes group words)."""
+    try:
+        parts = shlex.split(text, posix=(os.name != "nt"))
+    except ValueError as error:
+        raise LaunchError(f"Extra arguments: {error}.") from error
+    return [p[1:-1] if len(p) > 1 and p[0] == p[-1] and p[0] in "\"'" else p for p in parts]
+
+
+def engine_paths(config: Config) -> tuple[Path, Path, Path]:
+    """The engine program, its shader folder and the game program, after
+    checking that each exists."""
+    if not config.engine_dir.strip():
+        raise LaunchError(f"Choose the folder that contains {ENGINE_EXE}.")
+    root = Path(config.engine_dir)
+    engine = root / ENGINE_EXE
+    if not engine.is_file():
+        raise LaunchError(f"{ENGINE_EXE} was not found in {root}.")
+    shaders = root / "shader-replace"
+    if not shaders.is_dir():
+        raise LaunchError(
+            f"The 'shader-replace' folder is missing next to {ENGINE_EXE}. "
+            "Extract the whole release archive into one folder, not only the .exe files."
+        )
+    if not config.game_dir.strip():
+        raise LaunchError("Choose your game folder.")
+    game = Path(config.game_dir) / GAME_EXE
+    if not game.is_file():
+        raise LaunchError(f"{GAME_EXE} was not found in {config.game_dir}.")
+    return engine, shaders, game
+
+
+def _flag(on: bool) -> str:
+    return "1" if on else "0"
+
+
+def build_env(
+    config: Config,
+    options: list[Option],
+    base: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """The environment the engine is started with."""
+    _, shaders, _ = engine_paths(config)
+    root = Path(config.engine_dir)
+
+    env = dict(os.environ if base is None else base)
+    for key in _FIXED_ENV:
+        env.pop(key, None)
+    # An option's own variable wins over settings.ini inside the engine, so a
+    # stale one would hide what the user picked here.
+    for option in options:
+        if option.env:
+            env.pop(option.env, None)
+
+    env["LARP_LOG"] = "info"
+    env["NO_COLOR"] = "1"
+    env["LARP_GAME_DIR"] = config.game_dir
+    env["LARP_DATA_DIR"] = str(config.effective_data_dir())
+    env["LARP_CACHE_DIR"] = str(config.effective_cache_dir())
+    env["LARP_SHADER_REPLACE"] = str(shaders)
+    env["LARP_RT"] = "hardware"
+    env["LARP_ULTRAWIDE"] = _flag(config.ultrawide)
+    env["LARP_LAZY_PIPELINES"] = _flag(config.lazy_pipelines)
+    env["LARP_PERF_OVERLAY"] = _flag(config.perf_overlay)
+    if config.hide_pipeline_banner:
+        env["LARP_HIDE_PIPELINE_BANNER"] = "1"
+    if not config.allow_tearing:
+        env["LARP_NO_TEARING"] = "1"
+    if config.vsync:
+        env["LARP_VSYNC"] = "1"
+    if not config.async_compute:
+        env["LARP_ASYNC_COMPUTE"] = "0"
+
+    env["LARP_DLSS_PATH"] = str(root / "dlss")
+    env["LARP_FSR_PATH"] = str(root / "fsr")
+    env["LARP_XESS_PATH"] = str(root / "xess")
+    if (root / "streamline" / "sl.interposer.dll").is_file():
+        env["LARP_STREAMLINE_DIR"] = str(root / "streamline")
+    unlocker = root / "mfg" / "MFGUnlocker.dll"
+    if config.use_mfg_unlocker and unlocker.is_file():
+        env["LARP_MFG_UNLOCKER"] = str(unlocker)
+
+    resolution = next((o for o in options if o.key == "resolution"), None)
+    if resolution and config.resolution != DEFAULT:
+        if not resolution.accepts(config.resolution) or not resolution.env:
+            raise LaunchError(f"Unknown resolution: {config.resolution}.")
+        env[resolution.env] = config.resolution
+
+    env.update(parse_extra_env(config.extra_env))
+    return env
+
+
+def _changed(env: dict[str, str], base: dict[str, str]) -> list[str]:
+    return [f"{k}={v}" for k, v in sorted(env.items()) if k.startswith(("LARP_", "VODKA_")) and base.get(k) != v]
+
+
+def play_command(
+    config: Config,
+    options: list[Option],
+    base: dict[str, str] | None = None,
+) -> Command:
+    engine, _, game = engine_paths(config)
+    if config.console not in CONSOLES:
+        raise LaunchError(f"Unknown console preset: {config.console}.")
+    env = build_env(config, options, base)
+    argv = [str(engine), "run", str(game), "--execute", "--console", config.console]
+    if config.stream_budget_mb > 0:
+        argv += ["--stream-budget", str(config.stream_budget_mb)]
+    if config.card_budget_mb > 0:
+        argv += ["--card-budget", str(config.card_budget_mb)]
+    argv.append("--")
+    argv += split_args(config.extra_args)
+    return Command(
+        argv=argv,
+        env=env,
+        cwd=str(engine.parent),
+        title="Play",
+        notes=_changed(env, dict(os.environ if base is None else base)),
+    )
+
+
+def prepare_shaders_command(
+    config: Config,
+    options: list[Option],
+    base: dict[str, str] | None = None,
+) -> Command:
+    engine, _, _ = engine_paths(config)
+    if config.prepare_mode not in PREPARE_MODES:
+        raise LaunchError(f"Unknown shader preparation mode: {config.prepare_mode}.")
+    env = build_env(config, options, base)
+    argv = [str(engine), "prepare-shaders", config.game_dir]
+    if config.prepare_mode == "balanced":
+        argv += ["--prepare-mode", "balanced"]
+    elif config.prepare_mode == "full":
+        argv.append("--pipelines")
+    return Command(
+        argv=argv,
+        env=env,
+        cwd=str(engine.parent),
+        title="Prepare shaders",
+        notes=_changed(env, dict(os.environ if base is None else base)),
+    )
