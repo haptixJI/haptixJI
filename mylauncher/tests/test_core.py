@@ -267,7 +267,13 @@ def test_fit_estimate_and_trim():
     fit = graphics.evaluate(card, "series-s", "2560x1440", values)
     assert fit.verdict == "fits"
     assert fit.budget_gb == 8.8
-    assert fit.estimated_gb == pytest.approx(6.95)
+    assert fit.estimated_gb == pytest.approx(8.15)  # 6.95 modelled + 1.2 measured open-world peaks
+    # A real run on a 10 GB card: Series X, 1440p, Ultra Quality, 4x frame generation held
+    # up to 8.48 GB of 8.8 GB and thinned textures. It must not read as comfortably fitting.
+    crash = graphics.evaluate(card, "series-x", "2560x1440", values)
+    assert crash.estimated_gb == pytest.approx(8.45) and crash.verdict == "tight"
+    assert any(seg.id == "world" for seg in crash.segments)
+    assert graphics.evaluate(None, "series-x", "2560x1440", values).estimated_gb == pytest.approx(7.25)
     # Series X at 4K with everything on is over budget and trims neural rendering first.
     heavy = dict(values, ray_reconstruction="on", neural_rendering="on")
     over = graphics.evaluate(card, "series-x", "3840x2160", heavy)

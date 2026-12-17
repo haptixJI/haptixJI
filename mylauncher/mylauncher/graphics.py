@@ -126,6 +126,9 @@ class Fit:
     trims: list[tuple[str, str]] = field(default_factory=list)  # (key, value)
 
 
+# Hundredths of a GB the engine was seen to hold beyond the modelled parts (see _measure).
+OPEN_WORLD_PEAKS = 120
+
 # What is given up, in order, when the estimate is over the budget.
 TRIMS = (
     ("neural_rendering", "off"),
@@ -175,6 +178,11 @@ def _measure(hw: Hardware | None, console: str, resolution: str, values: dict[st
     if nvidia and up != "off" and values.get("neural_rendering") == "on":
         add("neural_rendering", "Neural Rendering", 80)
     add("frame_generation", "Frame generation", fg)
+    if hw is not None and nvidia:
+        # Measured in the open world on a 10 GB RTX 3080 (Series X): the engine held about
+        # 1.2 GB more than the sum above at its busiest, at both 4K DLSS Performance with
+        # no frame generation and 1440p Ultra Quality with 4x frame generation.
+        add("world", "Open-world peaks", OPEN_WORLD_PEAKS)
     if (
         nvidia and up != "off" and values.get("frame_warp") == "on"
         and (not fg or values.get("frame_generator", "default") in ("default", "dlss"))

@@ -68,3 +68,11 @@ Already automatic on cards under 10 GiB: streaming budget set to a third of the 
 - **Speed experiments (all off by default, Advanced page):** `LARP_SUBMIT_AHEAD`, `VODKA_SCOPED_BARRIERS`, `LARP_ADAPTIVE_MIP_LIMITS`, `LARP_DSTORAGE_PRIORITY=match`, `LARP_KEPT_MIPS_MB=128`. Test one at a time with Profile run.
 - **Windows high-performance GPU setting** for PCs with two GPUs.
 - Untested on a real Windows PC. The VRAM bar under-reports for 4x frame generation, so rely on Profile run numbers.
+
+## Real run on a 10 GB RTX 3080 (2026-12-17, launcher build 27)
+Series X, 1440p output, DLSS Ultra Quality, 4x frame generation, no streaming limit. About 20 minutes from the opening cutscenes into the open world:
+- Video memory held: 1.7 GB at the menu, 7.0-8.5 GB in play, **8,484 MB at most of an 8.8 GB budget (96%)**, 35 MB of headroom at the closest point. No out-of-memory crash.
+- The engine thinned far textures **8 times** (the first at about 7 minutes in) to stay inside its budget, each for about 15 seconds. That is the blocky look: it is designed behaviour under memory pressure, not a bug.
+- Memory did not climb steadily. It swung with the scene. The lowest points rose from 6.7 to 7.6 GB, mostly Geometry (+0.5 GB) and RayTracing (+0.2 GB), but that run also moved from cutscenes into the open world, so it cannot separate a leak from the world loading in. A controlled test (return to the same place) is still needed.
+- The launcher's model was 1.2 GB too low in both runs checked (4K DLSS Performance, no frame generation: 6.8 modelled vs 8.0 held; 1440p Ultra Quality, 4x: 7.25 vs 8.48). It now adds a 1.2 GB "open-world peaks" part.
+- Frame rate in the city was about 20-30 fps at about 9,600 draws per frame, with many 65-240 ms hitches.

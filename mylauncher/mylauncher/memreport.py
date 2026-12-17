@@ -141,6 +141,15 @@ def report(samples: list[Sample], pressure_changes: int = 0) -> list[str]:
     else:
         out.append(f"It is steady: {grow:+.0f} MB every 10 minutes{left_out}.")
 
+    third = max(len(trend) // 3, 1)
+    low_first, low_last = min(s.card_mb for s in trend[:third]), min(s.card_mb for s in trend[-third:])
+    out.append(f"Lowest points: {low_first} MB in the first third, {low_last} MB in the last third.")
+    if low_last - low_first >= GROWING_MB_PER_10_MIN:
+        out.append(
+            "Rising use can just be the world loading in as you travel. A leak is when the lowest points keep "
+            "rising even after you return to a place you have already been."
+        )
+
     parts: dict[str, list[tuple[float, float]]] = {
         "pipelines made (their code sits outside the pools, in the driver)": [(s.seconds, s.pipelines / 100) for s in trend],
         "kept mip textures": [(s.seconds, s.kept_mb) for s in trend],
