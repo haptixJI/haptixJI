@@ -21,3 +21,6 @@ The core logic (building commands, reading and writing the settings file, the me
 ## Run from source
 
 `pip install -r requirements.txt` then `python run_launcher.py`. Tests: `pytest tests`.
+
+## Keeping your compiled pipelines across updates
+Compiled pipelines are saved in `%LOCALAPPDATA%\larp\cache`, outside the install folder, so updating or reinstalling never deletes them. The engine only reuses them if `vodka.exe` is byte-for-byte the same, so this launcher pins the engine version in `mylauncher/ENGINE_TAG` and only moves it on purpose. Changing the install folder or the cache folder also makes the engine start again.

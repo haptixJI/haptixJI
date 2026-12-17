@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       vodka_tag:
-        description: "Engine release to bundle (leave empty for the latest)"
+        description: "Engine release to bundle (empty = the version pinned in mylauncher/ENGINE_TAG, or type latest)"
         required: false
         default: ""
 
@@ -43,7 +43,9 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ inputs.vodka_tag }}"
-          if (-not $tag) { $tag = (gh release view --repo skuza-oss/vodka --json tagName -q .tagName) }
+          # Pinned on purpose: a new vodka.exe makes the engine throw away its saved pipelines.
+          if (-not $tag) { $tag = (Get-Content mylauncher/ENGINE_TAG -Raw).Trim() }
+          if ($tag -eq "latest") { $tag = (gh release view --repo skuza-oss/vodka --json tagName -q .tagName) }
           "ENGINE_TAG=$tag" >> $env:GITHUB_ENV
           gh release download $tag --repo skuza-oss/vodka --pattern "vodka-win64.zip" --pattern "SHA256SUMS.txt" --dir engine-dl --clobber
           $line = Get-Content engine-dl/SHA256SUMS.txt | Where-Object { $_ -match "vodka-win64\.zip" } | Select-Object -First 1
