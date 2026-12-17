@@ -77,8 +77,9 @@ jobs:
           choco install nsis -y --no-progress
           New-Item -ItemType Directory out | Out-Null
           $stage = (Resolve-Path stage).Path
+          $icon = (Resolve-Path mylauncher/mylauncher/assets/haptixJI.ico).Path
           $outfile = Join-Path (Resolve-Path out).Path "MyLauncher-Setup.exe"
-          & "C:\Program Files (x86)\NSIS\makensis.exe" /V2 "/DVERSION=$env:LAUNCHER_VERSION" "/DSTAGE=$stage" "/DOUTFILE=$outfile" mylauncher/installer/MyLauncher.nsi
+          & "C:\Program Files (x86)\NSIS\makensis.exe" /V2 "/DVERSION=$env:LAUNCHER_VERSION" "/DSTAGE=$stage" "/DOUTFILE=$outfile" "/DICON=$icon" mylauncher/installer/MyLauncher.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
           Compress-Archive -Path "$stage\*" -DestinationPath out/MyLauncher-win64.zip
           Get-ChildItem out -File | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content out/SHA256SUMS.txt

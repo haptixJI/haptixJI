@@ -187,9 +187,17 @@ class App(ctk.CTk):
         rail.grid_rowconfigure(10, weight=1)
 
         logo = ctk.CTkFrame(rail, fg_color="transparent")
-        logo.grid(row=0, column=0, sticky="w", padx=22, pady=(26, 24))
-        ctk.CTkLabel(logo, text="haptix", font=T.font(24, True), text_color=T.FG).pack(side="left")
-        ctk.CTkLabel(logo, text="JI", font=T.font(24, True), text_color=T.ACCENT).pack(side="left")
+        logo.grid(row=0, column=0, sticky="w", padx=20, pady=(24, 22))
+        try:
+            from PIL import Image
+
+            picture = Image.open(asset("logo.png"))
+            self._logo_image = ctk.CTkImage(light_image=picture, dark_image=picture, size=(42, 42))
+            ctk.CTkLabel(logo, image=self._logo_image, text="").pack(side="left", padx=(0, 10))
+        except Exception:  # noqa: BLE001 - the name alone is fine without the picture
+            pass
+        ctk.CTkLabel(logo, text="haptix", font=T.font(21, True), text_color=T.FG).pack(side="left")
+        ctk.CTkLabel(logo, text="JI", font=T.font(21, True), text_color=T.ACCENT).pack(side="left")
 
         self.nav: dict[str, tuple[ctk.CTkFrame, ctk.CTkButton]] = {}
         for i, (name, glyph, _) in enumerate(PAGES, start=1):

@@ -16,6 +16,10 @@ InstallDir "$LOCALAPPDATA\Programs\haptixJI"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 
+!ifdef ICON
+  !define MUI_ICON "${ICON}"
+  !define MUI_UNICON "${ICON}"
+!endif
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\haptixJI.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Start haptixJI"
