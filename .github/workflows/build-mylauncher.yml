@@ -9,9 +9,14 @@ on:
         description: "Engine release to bundle (empty = the version pinned in mylauncher/ENGINE_TAG, or type latest)"
         required: false
         default: ""
+      engine_run:
+        description: "Run id of a 'Build engine' run (mode build): bundle that run's vodka.exe instead of the upstream one"
+        required: false
+        default: ""
 
 permissions:
   contents: write
+  actions: read
 
 jobs:
   build:
@@ -75,6 +80,18 @@ jobs:
           The engine is the work of the VODKA authors. See NOTICE.md in the source.
           "@ | Set-Content stage/ABOUT.txt
 
+      - name: Use our own engine build (when asked)
+        if: inputs.engine_run != ''
+        shell: pwsh
+        run: |
+          gh run download "${{ inputs.engine_run }}" --repo ${{ github.repository }} --name vodka-exe --dir own-engine
+          $want = (Get-Content own-engine/vodka.exe.sha256 -Raw).Trim().ToLower()
+          $got = (Get-FileHash own-engine/vodka.exe -Algorithm SHA256).Hash.ToLower()
+          if ($want -ne $got) { throw "own vodka.exe hash mismatch: expected $want, got $got" }
+          Copy-Item own-engine/vodka.exe stage/vodka.exe -Force
+          "ENGINE_NOTE=haptixJI build of VODKA $env:ENGINE_TAG with changes (engine run ${{ inputs.engine_run }}, vodka.exe sha256 $got)" >> $env:GITHUB_ENV
+          Add-Content stage/ABOUT.txt "Engine executable: built from this repository (run ${{ inputs.engine_run }}), see the source for the changes to VODKA $env:ENGINE_TAG."
+
       - name: Build the installer and the zip
         shell: pwsh
         run: |
@@ -105,5 +122,5 @@ jobs:
           if ("${{ github.ref_name }}" -ne "main") { $extra += "--prerelease" }
           gh release create $tag @extra out/MyLauncher-Setup.exe out/MyLauncher-win64.zip out/SHA256SUMS.txt `
             --repo ${{ github.repository }} --target ${{ github.sha }} `
-            --title "My Launcher 3.0 (build ${{ github.run_number }}, VODKA $env:ENGINE_TAG)" `
+            --title "My Launcher 3.0 (build ${{ github.run_number }}, VODKA $env:ENGINE_TAG$(if ($env:ENGINE_NOTE) { ' + own engine' }))" `
             --notes "Download MyLauncher-Setup.exe and run it. It installs haptixJI, the launcher, together with the VODKA engine $env:ENGINE_TAG. You still need your own game files. Compare hashes with SHA256SUMS.txt."
