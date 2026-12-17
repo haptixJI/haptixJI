@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 from . import paths
+from .branding import ENGINE_EXE
 
 
 @dataclass
@@ -85,12 +86,53 @@ def load(path: Path | None = None) -> Config:
         config = from_dict(json.loads(target.read_text(encoding="utf-8")))
     except (OSError, ValueError):
         config = Config()
-    # An installed copy finds its own engine; a folder the user chose stays.
-    if not config.engine_dir.strip():
+    heal(config)
+    return config
+
+
+def find_game_dir(start: str, max_depth: int = 3) -> Path | None:
+    """The folder holding the game program: ``start`` itself, or the nearest
+    folder below it (people often pick the title's outer folder)."""
+    if not start.strip():
+        return None
+    root = Path(start)
+    if not root.is_dir():
+        return None
+    level = [root]
+    for _ in range(max_depth + 1):
+        for folder in level:
+            if (folder / paths.GAME_EXE).is_file():
+                return folder
+        nxt: list[Path] = []
+        for folder in level:
+            try:
+                with os.scandir(folder) as entries:
+                    nxt.extend(Path(e.path) for e in entries if e.is_dir(follow_symlinks=False))
+            except OSError:
+                continue
+        level = nxt[:2000]
+        if not level:
+            break
+    return None
+
+
+def heal(config: Config) -> list[str]:
+    """Correct folder choices that cannot work, where the right answer is
+    obvious. Returns a plain-language note for each change."""
+    notes: list[str] = []
+    engine_ok = bool(config.engine_dir.strip()) and (Path(config.engine_dir) / ENGINE_EXE).is_file()
+    if not engine_ok:
         bundled = paths.bundled_engine_dir()
         if bundled is not None:
             config.engine_dir = str(bundled)
-    return config
+            notes.append(f"Using the engine installed with the launcher ({bundled}).")
+    game_ok = bool(config.game_dir.strip()) and (Path(config.game_dir) / paths.GAME_EXE).is_file()
+    if not game_ok:
+        found = find_game_dir(config.game_dir)
+        if found is not None:
+            config.game_dir = str(found)
+            notes.append(f"Found the game program in {found}.")
+    return notes
 
 
 def save(config: Config, path: Path | None = None) -> None:

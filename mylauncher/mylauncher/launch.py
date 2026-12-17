@@ -109,7 +109,10 @@ def engine_paths(config: Config) -> tuple[Path, Path, Path]:
     root = Path(config.engine_dir)
     engine = root / ENGINE_EXE
     if not engine.is_file():
-        raise LaunchError(f"{ENGINE_EXE} was not found in {root}.")
+        raise LaunchError(
+            f"{ENGINE_EXE} was not found in {root}. "
+            f"Open the Advanced tab and choose the folder that contains {ENGINE_EXE}."
+        )
     shaders = root / "shader-replace"
     if not shaders.is_dir():
         raise LaunchError(
@@ -120,7 +123,10 @@ def engine_paths(config: Config) -> tuple[Path, Path, Path]:
         raise LaunchError("Choose your game folder.")
     game = Path(config.game_dir) / GAME_EXE
     if not game.is_file():
-        raise LaunchError(f"{GAME_EXE} was not found in {config.game_dir}.")
+        raise LaunchError(
+            f"{GAME_EXE} was not found in {config.game_dir}. "
+            "Choose the folder that contains it (the game's own program, not the engine)."
+        )
     return engine, shaders, game
 
 
@@ -254,7 +260,10 @@ def _engine_only(config: Config) -> Path:
         raise LaunchError(f"Choose the folder that contains {ENGINE_EXE}.")
     engine = Path(config.engine_dir) / ENGINE_EXE
     if not engine.is_file():
-        raise LaunchError(f"{ENGINE_EXE} was not found in {config.engine_dir}.")
+        raise LaunchError(
+            f"{ENGINE_EXE} was not found in {config.engine_dir}. "
+            f"Open the Advanced tab and choose the folder that contains {ENGINE_EXE}."
+        )
     return engine
 
 

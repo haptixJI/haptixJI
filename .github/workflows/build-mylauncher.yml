@@ -53,6 +53,9 @@ jobs:
           $exe = Get-ChildItem engine-x -Recurse -Filter vodka.exe | Select-Object -First 1
           if (-not $exe) { throw "vodka.exe not found in the engine archive" }
           Write-Host "Engine $tag, root $($exe.DirectoryName)"
+          foreach ($need in @("shader-replace", "scripts/get-runtimes.ps1")) {
+            if (-not (Test-Path (Join-Path $exe.DirectoryName $need))) { throw "The engine archive has no $need" }
+          }
           New-Item -ItemType Directory stage | Out-Null
           Copy-Item "$($exe.DirectoryName)\*" stage -Recurse
           # The original launcher is replaced by this one.

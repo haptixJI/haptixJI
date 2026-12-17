@@ -182,13 +182,52 @@ def test_installed_copy_finds_its_engine(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.executable", str(tmp_path / "MyLauncher.exe"))
     assert paths.bundled_engine_dir() == tmp_path.resolve()
     assert cfg.load(tmp_path / "none.json").engine_dir == str(tmp_path.resolve())
-    # A saved choice wins.
+    # A saved choice that works wins; one that cannot work is replaced.
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "vodka.exe").write_text("x")
     saved = tmp_path / "c.json"
-    saved.write_text('{"engine_dir": "D:/mine"}')
-    assert cfg.load(saved).engine_dir == "D:/mine"
+    saved.write_text('{"engine_dir": %s}' % __import__("json").dumps(str(other)))
+    assert cfg.load(saved).engine_dir == str(other)
+    saved.write_text('{"engine_dir": "D:/gone"}')
+    assert cfg.load(saved).engine_dir == str(tmp_path.resolve())
 
 
 def test_not_installed_has_no_bundled_engine(tmp_path, monkeypatch):
     from mylauncher import paths
     monkeypatch.setattr("sys.frozen", False, raising=False)
     assert paths.bundled_engine_dir() is None
+
+
+def test_find_game_dir_looks_inside(tmp_path):
+    inner = tmp_path / "Title" / "game"
+    inner.mkdir(parents=True)
+    (inner / "game_scarlett_master.exe").write_text("x")
+    assert cfg.find_game_dir(str(tmp_path / "Title")) == inner
+    assert cfg.find_game_dir(str(inner)) == inner
+    assert cfg.find_game_dir(str(tmp_path / "nope")) is None
+    assert cfg.find_game_dir("") is None
+
+
+def test_heal_fixes_game_and_engine(tmp_path, monkeypatch):
+    from mylauncher import paths
+    inner = tmp_path / "Title" / "game"
+    inner.mkdir(parents=True)
+    (inner / "game_scarlett_master.exe").write_text("x")
+    eng = tmp_path / "app"
+    eng.mkdir()
+    (eng / "vodka.exe").write_text("x")
+    monkeypatch.setattr(paths, "bundled_engine_dir", lambda: eng)
+    c = cfg.Config(game_dir=str(tmp_path / "Title"), engine_dir=str(tmp_path / "Title" / "game"))
+    notes = cfg.heal(c)
+    assert c.game_dir == str(inner) and c.engine_dir == str(eng)
+    assert len(notes) == 2
+    assert cfg.heal(c) == []
+
+
+def test_status_checks(tmp_path):
+    from mylauncher import status
+    c = make_install(tmp_path)
+    shown = status.checks(c)
+    assert shown[0].ok and shown[1].ok and not shown[2].ok
+    assert not status.checks(cfg.Config())[0].ok
