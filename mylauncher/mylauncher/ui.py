@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from . import __version__, config as cfg, graphics, hardware, runtimes, schema, settings_ini
+from . import __version__, config as cfg, gpupref, graphics, hardware, runtimes, schema, settings_ini
 from . import theme as T
 from .branding import APP_NAME, RELEASE_NAME
 from .launch import (
@@ -141,6 +141,7 @@ class App(ctk.CTk):
         ):
             self.option_vars[key].trace_add("write", lambda *_: self._graphics_changed())
         self.vars["vram_gb"].trace_add("write", lambda *_: self._graphics_changed())
+        self.vars["stream_budget_mb"].trace_add("write", lambda *_: self._graphics_changed())
         self.vars["use_mfg_unlocker"].trace_add("write", lambda *_: self._graphics_changed())
         self.vars["game_dir"].trace_add("write", lambda *_: self._soon_refresh_checks())
         self.vars["engine_dir"].trace_add("write", lambda *_: self._soon_refresh_checks())
@@ -349,6 +350,10 @@ class App(ctk.CTk):
         self.trim_btn = quiet_button(self.trim_bar, "Trim to fit", self._trim, width=110)
         self.undo_btn = quiet_button(self.trim_bar, "Undo", self._undo_trim, width=80)
         self.trim_note = ctk.CTkLabel(self.trim_bar, text="", font=T.font(12), text_color=T.MUTED, anchor="w", justify="left", wraplength=460)
+        self.stream_btn = quiet_button(self.trim_bar, "Limit streaming", self._apply_stream_suggestion, width=130)
+        self.stream_note = ctk.CTkLabel(
+            self.trim_bar, text="", font=T.font(12), text_color=T.MUTED, anchor="w", justify="left", wraplength=470
+        )
 
         # Game
         game = card(page)
@@ -497,8 +502,9 @@ class App(ctk.CTk):
             self.pc_label.configure(text=f"{hw.name}{arch}\n{hw.vram_gb:g} GB video memory")
         elif self.hardware_state == "missing":
             self.pc_label.configure(text="No NVIDIA card found.\nSet your video memory on the Advanced page.")
-        for widget in (self.trim_btn, self.undo_btn, self.trim_note):
+        for widget in (self.trim_btn, self.undo_btn, self.trim_note, self.stream_btn, self.stream_note):
             widget.pack_forget()
+        self._show_stream_tip(hw)
         if hw is None:
             if self.hardware_state == "pending":
                 self.meter.set_message("Looking for your graphics card\u2026")
@@ -523,6 +529,29 @@ class App(ctk.CTk):
             self.trim_btn.pack(side="left")
             self.trim_note.configure(text=f"Would switch off: {names}")
             self.trim_note.pack(side="left", padx=10)
+
+    def _show_stream_tip(self, hw) -> None:
+        """Cards of 10 to 12 GB get no automatic texture streaming limit from the engine."""
+        suggestion = graphics.suggest_stream_budget(hw)
+        try:
+            current = int(str(self.vars["stream_budget_mb"].get()).strip() or 0)
+        except ValueError:
+            current = 0
+        if not suggestion or current:
+            return
+        self.stream_note.configure(
+            text=f"Your card is not limited automatically. If you run out of video memory, limit texture streaming to {suggestion} MB."
+        )
+        self.stream_note.pack(side="bottom", anchor="w", pady=(8, 0), fill="x")
+        self.stream_btn.configure(text=f"Limit to {suggestion} MB")
+        self.stream_btn.pack(side="bottom", anchor="w", pady=(6, 0))
+
+    def _apply_stream_suggestion(self) -> None:
+        value = graphics.suggest_stream_budget(self._current_hw())
+        if value:
+            self.vars["stream_budget_mb"].set(str(value))
+            self.status.configure(text=f"Texture streaming limited to {value} MB. It is saved when you press Play.")
+            self._refresh_graphics()
 
     def _set_value(self, key: str, value: str) -> None:
         if key == "console":
@@ -726,6 +755,7 @@ class App(ctk.CTk):
         ):
             ctk.CTkLabel(mem, text=title, font=T.font(13), text_color=T.FG).grid(row=1, column=col * 2, padx=(PAD if col == 0 else 20, 8), sticky="w")
             entry(mem, self.vars[name], width=width).grid(row=1, column=col * 2 + 1, sticky="w")
+        quiet_button(mem, "Suggest", self._suggest_stream, width=80, height=30).grid(row=1, column=6, padx=(14, PAD))
         ctk.CTkLabel(
             mem,
             text="0 means automatic. If you run out of video memory, try 3000 for texture streaming: far textures thin out first.\n"
@@ -733,8 +763,46 @@ class App(ctk.CTk):
             font=T.font(11), text_color=T.SUBTLE, anchor="w", justify="left", wraplength=700,
         ).grid(row=2, column=0, columnspan=6, sticky="w", padx=PAD, pady=(8, 16))
 
+        # Windows' own setting for which graphics card runs the engine.
+        win = card(page)
+        win.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        win.grid_columnconfigure(0, weight=1)
+        heading(win, "Windows graphics preference").grid(row=0, column=0, columnspan=2, sticky="w", padx=PAD, pady=(16, 4))
+        self.gpu_label = ctk.CTkLabel(win, text="", font=T.font(12), text_color=T.MUTED, anchor="w", justify="left", wraplength=640)
+        self.gpu_label.grid(row=1, column=0, sticky="w", padx=PAD, pady=(0, 14))
+        self.gpu_btn = quiet_button(win, "Use high performance", self._set_gpu_pref, width=170)
+        self.gpu_btn.grid(row=1, column=1, padx=PAD, pady=(0, 14))
+        self._refresh_gpu_pref()
+
+        speed = card(page)
+        speed.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        heading(speed, "Speed experiments", "off by default").grid(row=0, column=0, sticky="w", padx=PAD, pady=(16, 4))
+        ctk.CTkLabel(
+            speed,
+            text="Engine switches that are not on by default. Turn on one at a time, play the same stretch with Profile run, and keep it only if it helps.",
+            font=T.font(12), text_color=T.MUTED, anchor="w", justify="left", wraplength=700,
+        ).grid(row=1, column=0, sticky="w", padx=PAD, pady=(0, 6))
+        for n, (name, title, why) in enumerate(
+            (
+                ("exp_submit_ahead", "Queue submissions on their own thread", "May cut processor waiting when the game thread is the limit."),
+                ("exp_scoped_barriers", "Narrower GPU waits around copies", "May reduce GPU stalls; could show up as glitches if it is wrong."),
+                ("exp_adaptive_mips", "Adaptive texture requests", "Asks for more textures per frame after slow frames. Helps pop-in."),
+                ("exp_storage_priority", "Storage workers match translator priority", "Helps streaming keep up on busy processors."),
+                ("small_texture_cache", "Smaller texture cache", "Saves a little video memory (128 MB cache). Costs some re-streaming."),
+            ),
+            start=2,
+        ):
+            ctk.CTkCheckBox(
+                speed, text=title, variable=self.vars[name], fg_color=T.ACCENT, hover_color=T.ACCENT_HOVER,
+                checkmark_color=T.ACCENT_FG, border_color=T.BORDER_STRONG, text_color=T.FG, font=T.font(13),
+            ).grid(row=n * 2 - 2, column=0, sticky="w", padx=PAD, pady=(6, 0))
+            ctk.CTkLabel(speed, text=why, font=T.font(11), text_color=T.SUBTLE, anchor="w").grid(
+                row=n * 2 - 1, column=0, sticky="w", padx=PAD + 34
+            )
+        speed.grid_rowconfigure(20, minsize=14)
+
         measure = card(page)
-        measure.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        measure.grid(row=4, column=0, sticky="ew", pady=(0, 12))
         heading(measure, "Measuring").grid(row=0, column=0, columnspan=2, sticky="w", padx=PAD, pady=(16, 6))
         for col, (text, name) in enumerate((("Profile run (write a timing report)", "profile_run"), ("Detailed", "profile_detail"))):
             ctk.CTkCheckBox(
@@ -747,7 +815,7 @@ class App(ctk.CTk):
         quiet_button(row, "Open data folder", self._open_data, width=130, height=28).pack(side="left", padx=12)
 
         extra = card(page)
-        extra.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        extra.grid(row=5, column=0, sticky="ew", pady=(0, 12))
         extra.grid_columnconfigure(0, weight=1)
         heading(extra, "Extra").grid(row=0, column=0, sticky="w", padx=PAD, pady=(16, 6))
         ctk.CTkLabel(extra, text="Environment variables, one KEY=VALUE per line", font=T.font(12), text_color=T.MUTED, anchor="w").grid(row=1, column=0, sticky="w", padx=PAD)
@@ -759,6 +827,46 @@ class App(ctk.CTk):
         self.extra_env_box.insert("1.0", self.config_.extra_env)
         ctk.CTkLabel(extra, text="Game arguments", font=T.font(12), text_color=T.MUTED, anchor="w").grid(row=3, column=0, sticky="w", padx=PAD)
         entry(extra, self.vars["extra_args"]).grid(row=4, column=0, sticky="ew", padx=PAD, pady=(4, 16))
+
+    def _suggest_stream(self) -> None:
+        value = graphics.suggest_stream_budget(self._current_hw())
+        if value:
+            self.vars["stream_budget_mb"].set(str(value))
+        else:
+            messagebox.showinfo(
+                APP_NAME,
+                "No limit is needed for your card: the engine already limits cards under 10 GB, "
+                "and larger cards have room.",
+            )
+
+    def _engine_exe(self) -> str:
+        from .branding import ENGINE_EXE
+
+        return os.path.join(str(self.vars["engine_dir"].get()), ENGINE_EXE)
+
+    def _refresh_gpu_pref(self) -> None:
+        if not gpupref.available():
+            self.gpu_label.configure(text="Only on Windows.")
+            self.gpu_btn.configure(state="disabled")
+            return
+        value = gpupref.read(self._engine_exe())
+        if value is not None and gpupref.is_high(value):
+            self.gpu_label.configure(text="Windows runs the engine on the high-performance graphics card.", text_color=T.OK)
+            self.gpu_btn.configure(state="disabled")
+        else:
+            self.gpu_label.configure(
+                text="Only matters if this PC has two graphics cards (most laptops). Without it, Windows may run the "
+                     "game on the weak built-in one, which is very slow.",
+                text_color=T.MUTED,
+            )
+            self.gpu_btn.configure(state="normal")
+
+    def _set_gpu_pref(self) -> None:
+        if gpupref.set_high(self._engine_exe()):
+            self.status.configure(text="Windows will now use the high-performance graphics card for the engine.")
+        else:
+            self.status.configure(text="Could not change the Windows graphics preference.")
+        self._refresh_gpu_pref()
 
     def _pick_into(self, var: tk.Variable) -> None:
         chosen = filedialog.askdirectory()

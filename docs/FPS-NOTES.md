@@ -62,3 +62,9 @@ Already automatic on cards under 10 GiB: streaming budget set to a third of the 
 
 ## Candidate changes for the next session
 `LARP_SUBMIT_AHEAD` default, scoped barriers default, in-world pipeline worker cap, low-VRAM preset. Each should be a small separate commit so it can be reverted.
+
+## Launcher-level changes added in 3.0 (green build)
+- **10 GiB gap:** the engine only lowers texture streaming automatically for cards under 10 GiB, so a 10 GB RTX 3080 gets no limit. The launcher now suggests `--stream-budget` (about a third of usable memory, capped at 3000 MB) for 9.5-12.5 GB NVIDIA cards.
+- **Speed experiments (all off by default, Advanced page):** `LARP_SUBMIT_AHEAD`, `VODKA_SCOPED_BARRIERS`, `LARP_ADAPTIVE_MIP_LIMITS`, `LARP_DSTORAGE_PRIORITY=match`, `LARP_KEPT_MIPS_MB=128`. Test one at a time with Profile run.
+- **Windows high-performance GPU setting** for PCs with two GPUs.
+- Untested on a real Windows PC. The VRAM bar under-reports for 4x frame generation, so rely on Profile run numbers.

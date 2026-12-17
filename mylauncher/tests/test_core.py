@@ -300,3 +300,39 @@ def test_parse_nvidia_smi():
     assert hardware.parse("NVIDIA GeForce RTX 4070 Ti, 12282") .arch == "ada"
     assert hardware.parse("garbage") is None
     assert hardware.manual(0) is None and hardware.manual(8).vram_gb == 8.0
+
+
+# ---- speed switches, streaming suggestion, graphics preference -------------
+
+from mylauncher import gpupref  # noqa: E402
+
+
+def test_switches_set_env_and_strip_stale(tmp_path):
+    c = make_install(tmp_path)
+    plain = launch.play_command(c, OPTIONS, base={"LARP_SUBMIT_AHEAD": "1", "LARP_KEPT_MIPS_MB": "9"}).env
+    assert "LARP_SUBMIT_AHEAD" not in plain and "LARP_KEPT_MIPS_MB" not in plain
+    c.exp_submit_ahead = c.exp_scoped_barriers = c.exp_adaptive_mips = c.exp_storage_priority = c.small_texture_cache = True
+    env = launch.play_command(c, OPTIONS, base={}).env
+    assert env["LARP_SUBMIT_AHEAD"] == "1"
+    assert env["VODKA_SCOPED_BARRIERS"] == "1"
+    assert env["LARP_ADAPTIVE_MIP_LIMITS"] == "1"
+    assert env["LARP_DSTORAGE_PRIORITY"] == "match"
+    assert env["LARP_KEPT_MIPS_MB"] == "128"
+
+
+def test_stream_suggestion_only_for_cards_the_engine_leaves_alone():
+    assert graphics.suggest_stream_budget(graphics.Hardware("3080", 10.0)) == 3000
+    assert graphics.suggest_stream_budget(graphics.Hardware("3080 12", 12.0)) == 3000
+    assert graphics.suggest_stream_budget(graphics.Hardware("3070", 8.0)) == 0
+    assert graphics.suggest_stream_budget(graphics.Hardware("4090", 24.0)) == 0
+    assert graphics.suggest_stream_budget(None) == 0
+
+
+def test_gpu_preference_value():
+    assert gpupref.high_performance_value("") == "GpuPreference=2;"
+    assert (
+        gpupref.high_performance_value("AutoHDREnable=1;GpuPreference=1;Other=x;GpuPreference=1;")
+        == "GpuPreference=2;AutoHDREnable=1;Other=x;"
+    )
+    assert gpupref.is_high("GpuPreference=2;") and not gpupref.is_high("GpuPreference=1;")
+    assert not gpupref.is_high("OtherGpuPreference=2;")

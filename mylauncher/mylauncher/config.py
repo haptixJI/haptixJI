@@ -37,6 +37,14 @@ class Config:
 
     vram_gb: int = 0                  # 0 means detect the graphics card
 
+    # Switches that change engine behaviour. All off by default: try one at a
+    # time with a profile run and keep what helps.
+    exp_submit_ahead: bool = False     # LARP_SUBMIT_AHEAD: queue submissions on their own thread
+    exp_scoped_barriers: bool = False  # VODKA_SCOPED_BARRIERS: narrower GPU waits around copies
+    exp_adaptive_mips: bool = False    # LARP_ADAPTIVE_MIP_LIMITS: more texture requests when frames fall behind
+    exp_storage_priority: bool = False # LARP_DSTORAGE_PRIORITY=match: storage workers match translator priority
+    small_texture_cache: bool = False  # LARP_KEPT_MIPS_MB=128: smaller kept-texture cache, less video memory
+
     # Measuring: write the engine's timing report to a file you can send back.
     profile_run: bool = False
     profile_detail: bool = False      # also the per-reason wait breakdown (bigger file)

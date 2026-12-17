@@ -266,3 +266,18 @@ def matching_preset(
         if all(values.get(k, "default") == v for k, v in p.settings.items()):
             return p.id
     return None
+
+
+def suggest_stream_budget(hw: Hardware | None) -> int:
+    """A texture streaming limit in MB for a card the engine leaves unlimited.
+
+    The engine lowers it by itself only for cards under 10 GiB (a third of
+    the card's budget). A 10 or 12 GB card therefore gets no limit and can run
+    out of video memory with frame generation on. Its own safe ceiling on
+    NVIDIA is 3000 MB. Returns 0 when no limit is suggested."""
+    if hw is None or not hw.nvidia:
+        return 0
+    if not (9.5 <= hw.vram_gb <= 12.5):
+        return 0
+    third = int(hw.vram_gb * 1024 * 88 / 100 / 3) // 50 * 50
+    return min(3000, third)

@@ -46,6 +46,20 @@ _FIXED_ENV = (
     "LARP_ASYNC_COMPUTE",
     "LARP_CARD_TIMES",
     "LARP_LOG_FILE",
+    "LARP_SUBMIT_AHEAD",
+    "VODKA_SCOPED_BARRIERS",
+    "LARP_ADAPTIVE_MIP_LIMITS",
+    "LARP_DSTORAGE_PRIORITY",
+    "LARP_KEPT_MIPS_MB",
+)
+
+# Config switch -> (environment variable, value). See Config for what each does.
+SWITCHES = (
+    ("exp_submit_ahead", "LARP_SUBMIT_AHEAD", "1"),
+    ("exp_scoped_barriers", "VODKA_SCOPED_BARRIERS", "1"),
+    ("exp_adaptive_mips", "LARP_ADAPTIVE_MIP_LIMITS", "1"),
+    ("exp_storage_priority", "LARP_DSTORAGE_PRIORITY", "match"),
+    ("small_texture_cache", "LARP_KEPT_MIPS_MB", "128"),
 )
 
 # What `vodka.exe nvprofile` answers with.
@@ -185,6 +199,10 @@ def build_env(
         if not resolution.accepts(config.resolution) or not resolution.env:
             raise LaunchError(f"Unknown resolution: {config.resolution}.")
         env[resolution.env] = config.resolution
+
+    for attr, var, value in SWITCHES:
+        if getattr(config, attr):
+            env[var] = value
 
     if config.profile_run:
         env["LARP_CARD_TIMES"] = "1"
