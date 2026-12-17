@@ -138,8 +138,16 @@ class App(ctk.CTk):
         self.nv_btn = ctk.CTkButton(measure, text="NVIDIA driver setup", width=150, command=self._nvprofile)
         self.nv_btn.pack(side="left", padx=(24, 8))
 
+        limits = ctk.CTkFrame(tab, fg_color="transparent")
+        limits.grid(row=6, column=0, columnspan=3, sticky="w", padx=PAD, pady=(4, 0))
+        ctk.CTkLabel(limits, text="Memory limits in MB (0 = automatic):").pack(side="left", padx=(8, 10))
+        ctk.CTkLabel(limits, text="Texture streaming").pack(side="left")
+        ctk.CTkEntry(limits, textvariable=self._var("stream_budget_mb"), width=70).pack(side="left", padx=(6, 14))
+        ctk.CTkLabel(limits, text="Card budget").pack(side="left")
+        ctk.CTkEntry(limits, textvariable=self._var("card_budget_mb"), width=70).pack(side="left", padx=6)
+
         buttons = ctk.CTkFrame(tab, fg_color="transparent")
-        buttons.grid(row=6, column=0, columnspan=3, sticky="w", padx=PAD, pady=20)
+        buttons.grid(row=7, column=0, columnspan=3, sticky="w", padx=PAD, pady=20)
         self.play_btn = ctk.CTkButton(buttons, text="Play", width=140, height=40, command=self._play)
         self.play_btn.pack(side="left", padx=6)
         ctk.CTkLabel(buttons, text="Shader preparation").pack(side="left", padx=(24, 6))
@@ -150,7 +158,7 @@ class App(ctk.CTk):
         self.stop_btn.pack(side="left")
 
         self.status = ctk.CTkLabel(tab, text="Ready.", anchor="w", justify="left", wraplength=800)
-        self.status.grid(row=7, column=0, columnspan=3, sticky="w", padx=PAD)
+        self.status.grid(row=8, column=0, columnspan=3, sticky="w", padx=PAD)
 
     def _build_settings(self, tab) -> None:
         top = ctk.CTkFrame(tab, fg_color="transparent")
