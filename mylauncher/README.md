@@ -1,6 +1,6 @@
 # My Launcher 3.0 (the program is called haptixJI)
 
-A Windows launcher for the VODKA engine in this repository. It is written from scratch in Python (customtkinter) and does not reuse the original Tauri launcher's code. The look follows VODKA's dark "ember" theme.
+A Windows launcher for the VODKA engine in this repository. It is written from scratch in Python (customtkinter) and does not reuse the original Tauri launcher's code. The look follows VODKA's dark layout and a green accent.
 
 ## Install (Windows)
 

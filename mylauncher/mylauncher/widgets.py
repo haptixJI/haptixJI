@@ -29,7 +29,7 @@ def primary_button(parent, text: str, command, width: int = 120, height: int = 3
     return ctk.CTkButton(
         parent, text=text, command=command, width=width, height=height, corner_radius=9,
         fg_color=T.ACCENT, hover_color=T.ACCENT_HOVER, text_color=T.ACCENT_FG,
-        text_color_disabled="#8a5a2f", font=T.font(size, True),
+        text_color_disabled="#3b6b4c", font=T.font(size, True),
     )
 
 

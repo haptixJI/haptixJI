@@ -197,7 +197,7 @@ class App(ctk.CTk):
         except Exception:  # noqa: BLE001 - the name alone is fine without the picture
             pass
         ctk.CTkLabel(logo, text="haptix", font=T.font(21, True), text_color=T.FG).pack(side="left")
-        ctk.CTkLabel(logo, text="JI", font=T.font(21, True), text_color="#a78bfa").pack(side="left")
+        ctk.CTkLabel(logo, text="JI", font=T.font(21, True), text_color=T.ACCENT).pack(side="left")
 
         self.nav: dict[str, tuple[ctk.CTkFrame, ctk.CTkButton]] = {}
         for i, (name, glyph, _) in enumerate(PAGES, start=1):
