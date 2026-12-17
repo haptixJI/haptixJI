@@ -28,6 +28,11 @@ def config_dir() -> Path:
     return Path(base) / APP_ID
 
 
+def last_run_log() -> Path:
+    """The engine's output from the most recent Play, kept for the memory report."""
+    return config_dir() / "last-run.log"
+
+
 def engine_root() -> Path:
     """The engine's default root for its data and cache folders."""
     if os.name == "nt":

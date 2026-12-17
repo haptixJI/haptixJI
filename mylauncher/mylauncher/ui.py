@@ -22,14 +22,13 @@ from .launch import (
     PREPARE_MODES,
     Command,
     LaunchError,
-    memory_log_path,
     nvprofile_command,
     nvprofile_elevated_command,
     play_command,
     prepare_shaders_command,
     profile_log_path,
 )
-from .paths import GAME_EXE, asset, settings_ini_path
+from .paths import GAME_EXE, asset, last_run_log, settings_ini_path
 from .runner import ProcessRunner
 from .status import checks as check_status
 from .widgets import (
@@ -834,15 +833,11 @@ class App(ctk.CTk):
         quiet_button(row, "Open data folder", self._open_data, width=130, height=28).pack(side="left", padx=12)
         mem = ctk.CTkFrame(measure, fg_color="transparent")
         mem.grid(row=3, column=0, columnspan=2, sticky="w", padx=PAD, pady=(0, 16))
-        ctk.CTkCheckBox(
-            mem, text="Memory log (video memory every 10 s)", variable=self.vars["mem_log"], fg_color=T.ACCENT,
-            hover_color=T.ACCENT_HOVER, checkmark_color=T.ACCENT_FG, border_color=T.BORDER_STRONG,
-            text_color=T.FG, font=T.font(13),
-        ).pack(side="left")
-        quiet_button(mem, "Show memory report", self._show_memory_report, width=150, height=28).pack(side="left", padx=12)
+        quiet_button(mem, "Show memory report", self._show_memory_report, width=160, height=28).pack(side="left")
         ctk.CTkLabel(
-            mem, text="Play 20+ minutes, close the game, then press the button.", font=T.font(11), text_color=T.SUBTLE
-        ).pack(side="left")
+            mem, text="Reads the video memory lines from your last Play. Play 15+ minutes first.",
+            font=T.font(11), text_color=T.SUBTLE,
+        ).pack(side="left", padx=12)
 
         extra = card(page)
         extra.grid(row=5, column=0, sticky="ew", pady=(0, 12))
@@ -873,26 +868,19 @@ class App(ctk.CTk):
         ).grid(row=2, column=0, columnspan=2, sticky="w", padx=PAD, pady=(0, 16))
 
     def _show_memory_report(self) -> None:
-        try:
-            config = self._collect()
-        except LaunchError as exc:
-            messagebox.showerror(APP_NAME, str(exc))
-            return
-        candidates = [memory_log_path(config), profile_log_path(config)]
-        found = [p for p in candidates if p.is_file()]
         self.show("Log")
         self._write("--- Memory report ---", "note")
-        if not found:
-            self._write("No memory log yet. Tick \"Memory log\", play for 20 minutes or more, close the game and try again.", "note")
+        path = last_run_log()
+        if not path.is_file():
+            self._write("No Play has been recorded yet. Press Play, play for 15 minutes or more, close the game and try again.", "note")
             return
-        path = max(found, key=lambda p: p.stat().st_mtime)
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
             self._write(f"Could not read {path}: {exc}", "note")
             return
-        seen = sum(1 for line in text.splitlines() if "memory on the host device" in line)
-        for line in memreport.report(memreport.parse(text), seen or None):
+        samples, pressure = memreport.parse(text)
+        for line in memreport.report(samples, pressure):
             self._write(line, "note")
         self._write(f"Log file: {path}", "note")
 
@@ -975,6 +963,42 @@ class App(ctk.CTk):
         self.log.see("end")
         self.log.configure(state="disabled")
 
+    # The engine's output from each Play is kept in a file so the memory
+    # report can read it after the launcher has been closed and reopened.
+    RUN_LOG_LIMIT = 40 * 1024 * 1024
+
+    def _open_run_log(self, command: Command) -> None:
+        self._close_run_log()
+        if command.title != "Play":
+            return
+        try:
+            path = last_run_log()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._run_log = open(path, "w", encoding="utf-8", errors="replace")
+            self._run_log_size = 0
+        except OSError:
+            self._run_log = None
+
+    def _record(self, line: str) -> None:
+        handle = getattr(self, "_run_log", None)
+        if handle is None or self._run_log_size > self.RUN_LOG_LIMIT:
+            return
+        try:
+            handle.write(line + "\n")
+            handle.flush()
+            self._run_log_size += len(line) + 1
+        except OSError:
+            self._close_run_log()
+
+    def _close_run_log(self) -> None:
+        handle = getattr(self, "_run_log", None)
+        self._run_log = None
+        if handle is not None:
+            try:
+                handle.close()
+            except OSError:
+                pass
+
     def _clear_log(self) -> None:
         self.log.configure(state="normal")
         self.log.delete("1.0", "end")
@@ -1034,6 +1058,7 @@ class App(ctk.CTk):
             self.status.configure(text=str(e))
             messagebox.showerror(APP_NAME, str(e))
             return
+        self._open_run_log(command)
         self._write(f"> {command.display()}", "note")
         for note in command.notes:
             self._write(f"  {note}", "note")
@@ -1170,6 +1195,7 @@ class App(ctk.CTk):
                 kind, payload = self.lines.get_nowait()
                 if kind == "line":
                     self._write(str(payload))
+                    self._record(str(payload))
                 elif kind == "update":
                     self._update_found(*payload)  # type: ignore[misc]
                 elif kind == "updprog":
@@ -1184,6 +1210,7 @@ class App(ctk.CTk):
                     self._refresh_graphics()
                 else:
                     self._write(f"[exited with code {payload}]", "note")
+                    self._close_run_log()
                     self.status.configure(text=f"Finished with code {payload}.")
                     self._busy(False)
                     self._refresh_runtimes()
@@ -1203,6 +1230,7 @@ class App(ctk.CTk):
         if self.runner.running and not messagebox.askyesno(APP_NAME, "A command is still running. Stop it and close?"):
             return
         self.runner.stop()
+        self._close_run_log()
         self.destroy()
 
 

@@ -46,7 +46,6 @@ _FIXED_ENV = (
     "LARP_ASYNC_COMPUTE",
     "LARP_CARD_TIMES",
     "LARP_LOG_FILE",
-    "LARP_MEM_LOG",
     "LARP_SUBMIT_AHEAD",
     "VODKA_SCOPED_BARRIERS",
     "LARP_ADAPTIVE_MIP_LIMITS",
@@ -211,20 +210,8 @@ def build_env(
         if config.profile_detail:
             env["LARP_LOG"] = "info,larp=debug"
 
-    if config.mem_log:
-        env["LARP_MEM_LOG"] = "1"
-        env["LARP_LOG_FILE"] = str(memory_log_path(config))
-
     env.update(parse_extra_env(config.extra_env))
     return env
-
-
-def memory_log_path(config: Config) -> Path:
-    """Where the memory log goes: with a profile run, in the same file as its
-    report (the engine writes one log file), otherwise its own."""
-    if config.profile_run:
-        return profile_log_path(config)
-    return (config.effective_data_dir() / "memory-log.txt").resolve()
 
 
 def profile_log_path(config: Config) -> Path:
