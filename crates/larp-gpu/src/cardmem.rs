@@ -342,15 +342,29 @@ pub(crate) struct Sample {
     pub(crate) pool_milli: u64,
     /// The level the card alone asks for, or zero without a usable budget.
     pub(crate) card_floor: u32,
+    /// Whether the card sits well under its target ([`CLEAR_BELOW_TARGET`]),
+    /// or has no usable budget. Thinning is lifted only on a clear card, so a
+    /// card hovering at the target does not thin and restore in turn.
+    pub(crate) card_clear: bool,
 }
 
 pub(crate) const MOST_PRESSURE: u32 = 4;
 /// The most the card past its target but within budget asks for (far and middle
 /// bands thinned, the nearest whole).
 const CARD_OVER_MOST: u32 = 2;
-const RAISE_FRAMES: u32 = 8;
-const LOWER_FRAMES: u32 = 450;
-const BOUNCE_FRAMES: u32 = 300;
+/// Frames in a row under pressure before a level is added. Thirty, about a
+/// second at the frame rates of a small card: a brief spike over the target
+/// (a city block loading in) no longer thins the streamed textures, and a
+/// lasting one still does. (haptixJI: a 10 GB card thinned twice in 50 s on
+/// a spike of under a second.)
+const RAISE_FRAMES: u32 = 30;
+/// Calm frames before a level is lifted: about eight seconds at 30 frames a
+/// second, so detail returns sooner. A lifting undone soon after still
+/// doubles the wait ([`BOUNCE_FRAMES`]).
+const LOWER_FRAMES: u32 = 240;
+/// How far under its target the card must sit for the pressure to be lifted.
+const CLEAR_BELOW_TARGET: u64 = 128 << 20;
+const BOUNCE_FRAMES: u32 = 160;
 const MOST_BOUNCES: u32 = 3;
 
 impl Default for Pressure {
@@ -384,6 +398,12 @@ impl Pressure {
         }
         self.hot = 0;
         if s.pool_milli >= 900 || self.level == floor {
+            self.calm = 0;
+            return None;
+        }
+        // A card still near its target is not calm: lifting here would only
+        // be undone by the next spike.
+        if !s.card_clear {
             self.calm = 0;
             return None;
         }
@@ -485,14 +505,23 @@ pub(crate) fn pressure_tick(frame: u64) {
     let card_floor = card.as_ref().map_or(0, Figures::pressure_floor);
     let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
     let shortage = shortage(refused, delta.space, budget, next_budget);
-    if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor }) {
+    let card_clear = pressure_figures(card).is_none_or(|f| f.used.saturating_add(CLEAR_BELOW_TARGET) <= f.target());
+    if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor, card_clear }) {
         PRESSURE_LEVEL.store(u64::from(level), Relaxed);
+        // What the card held at the change, so a run's log says why.
+        let card_used_mb = card.map(|f| f.used >> 20);
+        let card_target_mb = card.map(|f| f.target() >> 20);
+        let heap_free_mb = texture_heap_room() >> 20;
         tracing::info!(
             level,
             pool_mb = used >> 20,
             budget_mb = budget >> 20,
             refused,
             shortage,
+            card_used_mb,
+            card_target_mb,
+            heap_free_mb,
+            card_clear,
             card_over = card_floor != 0,
             card_over_budget = card_floor == MOST_PRESSURE,
             "streaming pressure: far streamed textures thinned to level {level} of {MOST_PRESSURE} (0: as the title \
@@ -557,6 +586,10 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         .map_or((0, 0), |([_, pooled, all], [_, taken])| (pooled, taken.saturating_sub(all.saturating_sub(pooled))));
     let [moved, moved_bytes, dropped, no_room] = crate::mips::compacted();
     let a = crate::hostmem::now();
+    // What the card holds that no pool names (the upscaler's and driver's own,
+    // the swap chain): the use less the pools'. Negative never shows.
+    let pooled: u64 = a.largest(crate::hostmem::Place::Card).iter().map(|&(_, b)| b).sum();
+    let unpooled_mb = mb(f.used.saturating_sub(pooled));
     let pools = a
         .largest(crate::hostmem::Place::Card)
         .iter()
@@ -577,6 +610,7 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         pc_ram_free_mb,
         pc_commit_free_mb,
         free_in_layer_heaps_mb = free,
+        unpooled_mb,
         card_mb = mb(f.used),
         budget_mb = mb(f.budget),
         target_mb = mb(f.target()),
@@ -1086,8 +1120,8 @@ mod tests {
     }
 
     // LarpCity PR #5691: the streaming pressure.
-    const PRESSED: Sample = Sample { refused: 1000, pool_milli: 1000, card_floor: 0 };
-    const CALM: Sample = Sample { refused: 0, pool_milli: 700, card_floor: 0 };
+    const PRESSED: Sample = Sample { refused: 1000, pool_milli: 1000, card_floor: 0, card_clear: true };
+    const CALM: Sample = Sample { refused: 0, pool_milli: 700, card_floor: 0, card_clear: true };
     const OVER_TARGET: Sample = Sample { card_floor: CARD_OVER_MOST, ..CALM };
 
     fn run(p: &mut Pressure, s: Sample, frames: u32) -> Vec<u32> {
@@ -1279,5 +1313,43 @@ mod tests {
             run(&mut p, CALM, LOWER_FRAMES << MOST_BOUNCES);
         }
         assert!(p.bounces <= MOST_BOUNCES);
+    }
+
+    #[test]
+    fn a_card_near_its_target_keeps_its_thinning_until_it_clears() {
+        let mut p = Pressure::default();
+        assert_eq!(run(&mut p, OVER_TARGET, RAISE_FRAMES * 2), [1, 2]);
+        // Back under the target, but not by the clear margin: nothing lifts,
+        // however long it lasts.
+        let near = Sample { card_floor: 0, card_clear: false, ..CALM };
+        assert!(run(&mut p, near, LOWER_FRAMES * 10).is_empty());
+        assert_eq!(p.level, 2);
+        // A card that clears lifts a level a calm at a time.
+        assert_eq!(run(&mut p, CALM, LOWER_FRAMES * 2), [1, 0]);
+    }
+
+    #[test]
+    fn a_spike_shorter_than_the_raise_does_not_thin() {
+        let mut p = Pressure::default();
+        for _ in 0..20 {
+            assert!(run(&mut p, OVER_TARGET, RAISE_FRAMES - 1).is_empty());
+            assert!(run(&mut p, CALM, 1).is_empty());
+        }
+        assert_eq!(p.level, 0);
+    }
+
+    #[test]
+    fn the_clear_margin_is_measured_from_the_target() {
+        let budget = EIGHT_GB_BUDGET;
+        let f = Figures { budget, system: budget, used: 0 };
+        let clear = |used: u64| {
+            pressure_figures(Some(Figures { used, ..f }))
+                .is_none_or(|f| f.used.saturating_add(CLEAR_BELOW_TARGET) <= f.target())
+        };
+        assert!(clear(f.target() - CLEAR_BELOW_TARGET));
+        assert!(!clear(f.target() - CLEAR_BELOW_TARGET + 1));
+        assert!(!clear(f.target()));
+        // No usable budget: as before, nothing holds the thinning.
+        assert!(pressure_figures(Some(Figures { budget: 0, system: 0, used: GIB })).is_none());
     }
 }

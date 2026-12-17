@@ -1,0 +1,82 @@
+name: Build engine
+
+# Builds vodka.exe from this checkout (the engine is Rust) and runs the memory
+# and pipeline unit tests. The launcher build can bundle the result instead of
+# the upstream engine: give its `engine_run` input the run number of a build
+# from here. Only dispatched by hand; it takes a while (fat LTO).
+on:
+  # Every engine change on the experiments branch is test-built at once.
+  push:
+    branches: [experiments]
+    paths: ["crates/**", "apps/**", "shaders/**", "Cargo.toml", "Cargo.lock", ".github/workflows/build-engine.yml"]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "test = unit tests only (fast feedback), build = vodka.exe too"
+        required: false
+        default: "test"
+        type: choice
+        options: [test, build]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        shell: pwsh
+        run: |
+          rustup show
+          cargo --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: engine-test-${{ hashFiles('Cargo.lock') }}
+          restore-keys: engine-test-
+      - name: Unit tests for the card memory and pipeline code
+        shell: pwsh
+        run: |
+          # The shader replacements are compiled by dxc from the Windows SDK.
+          $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter dxc.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "x64" } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $dxc) { throw "dxc.exe not found" }
+          "DXC=$($dxc.FullName)" >> $env:GITHUB_ENV
+          $env:DXC = $dxc.FullName
+          cargo test --locked -p larp-gpu --lib -- cardmem pipeline::make
+          if ($LASTEXITCODE -ne 0) { throw "cargo test failed" }
+
+  build:
+    if: inputs.mode == 'build'
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build vodka.exe as the published builds are (fat LTO, one codegen unit)
+        shell: pwsh
+        run: |
+          $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter dxc.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "x64" } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $dxc) { throw "dxc.exe not found" }
+          $env:DXC = $dxc.FullName
+          $env:RUSTFLAGS = "-C target-cpu=x86-64-v3"
+          $env:CARGO_PROFILE_RELEASE_LTO = "fat"
+          $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1"
+          $sha = "${{ github.sha }}".Substring(0, 12)
+          $env:VODKA_BUILD_ID = "haptixji-$sha-${{ github.run_number }}"
+          cargo build --release --locked -p larp --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+          New-Item -ItemType Directory engine-out | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/vodka.exe engine-out/
+          (Get-FileHash engine-out/vodka.exe -Algorithm SHA256).Hash.ToLower() | Set-Content engine-out/vodka.exe.sha256
+          Get-ChildItem engine-out | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vodka-exe
+          path: engine-out/*

@@ -3015,7 +3015,13 @@ fn in_world_requested_cap() -> usize {
     static CAP: OnceLock<usize> = OnceLock::new();
     *CAP.get_or_init(|| {
         let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
-        (logical / 3).clamp(2, 3).max(in_world_worker_cap())
+        // Workers that may make the pipelines the title is waiting on (the
+        // others make preloads, at the lower cap). Five on a CPU with twelve
+        // threads, not three: a new street asked for sixty pipelines at once,
+        // three workers made them for about a minute, and the draws that
+        // needed them were skipped meanwhile (the roads were left out).
+        // A worker the pool does not have changes nothing.
+        (logical / 2).saturating_sub(1).clamp(2, 5).max(in_world_worker_cap())
     })
 }
 
