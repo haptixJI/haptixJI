@@ -1,83 +1,157 @@
 """The window. Everything that matters lives in the other modules; this file
-only shows it and passes the user's choices along."""
+shows it and passes the user's choices along."""
 
 from __future__ import annotations
 
+import os
 import queue
+import threading
 import tkinter as tk
 from dataclasses import fields
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from . import __version__, config as cfg, runtimes, schema, settings_ini
-from .branding import APP_NAME
+from . import __version__, config as cfg, graphics, hardware, runtimes, schema, settings_ini
+from . import theme as T
+from .branding import APP_NAME, RELEASE_NAME
 from .launch import (
     CONSOLES,
-    PREPARE_MODES,
-    LaunchError,
-    Command,
     NVPROFILE_MEANINGS,
     NVPROFILE_NEEDS_ADMIN,
+    PREPARE_MODES,
+    Command,
+    LaunchError,
     nvprofile_command,
     nvprofile_elevated_command,
-    profile_log_path,
     play_command,
     prepare_shaders_command,
+    profile_log_path,
 )
-from .paths import GAME_EXE, settings_ini_path
-from .status import checks as check_status
+from .paths import GAME_EXE, asset, settings_ini_path
 from .runner import ProcessRunner
+from .status import checks as check_status
+from .widgets import (
+    FitMeter,
+    Segmented,
+    Select,
+    Toggle,
+    card,
+    entry,
+    heading,
+    primary_button,
+    quiet_button,
+)
 
-PAD = 12
+PAGES = (
+    ("Play", "\u25b6", "Pick your graphics and start the game"),
+    ("Settings", "\u2699", "Every game setting, saved to the game's settings file"),
+    ("Runtimes", "\u2b07", "Upscaling and frame generation libraries"),
+    ("Advanced", "\u2630", "Folders, memory limits and measuring"),
+    ("Log", "\u2261", "What the engine is saying"),
+)
+
+PAD = 18
 
 
 class App(ctk.CTk):
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(fg_color=T.BG)
         ctk.set_appearance_mode("dark")
-        ctk.set_default_color_theme("blue")
-        self.title(f"{APP_NAME} {__version__}")
-        self.geometry("920x680")
-        self.minsize(760, 560)
+        self.title(APP_NAME)
+        self.geometry("1180x860")
+        self.minsize(1040, 700)
+        self.after(250, self._set_icon)  # customtkinter sets its own icon at 200 ms
 
         self.config_ = cfg.load()
         self.options = schema.load()
+        self.by_key = schema.by_key(self.options)
         self.lines: queue.Queue[tuple[str, object]] = queue.Queue()
         self.runner = ProcessRunner(
             on_line=lambda s: self.lines.put(("line", s)),
             on_exit=lambda c: self.lines.put(("exit", c)),
         )
-        self._refresh_job = None
         self._after_exit = None  # called with the exit code once, then cleared
+        self._refresh_job = None
+        self._graphics_job = None
+        self._trim_undo: dict | None = None
+        self._trim_signature = None
+        self.hardware: graphics.Hardware | None = None
+        self.hardware_state = "pending"  # pending, found or missing
         self.vars: dict[str, tk.Variable] = {}
         self.option_vars: dict[str, tk.StringVar] = {}
+        self._make_vars()
 
-        self.tabs = ctk.CTkTabview(self)
-        self.tabs.pack(fill="both", expand=True, padx=PAD, pady=PAD)
-        for name in ("Play", "Settings", "Runtimes", "Advanced", "Log"):
-            self.tabs.add(name)
-        self._build_play(self.tabs.tab("Play"))
-        self._build_advanced(self.tabs.tab("Advanced"))
-        self._build_settings(self.tabs.tab("Settings"))
-        self._build_runtimes(self.tabs.tab("Runtimes"))
-        self._build_log(self.tabs.tab("Log"))
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(1, weight=1)
+        self._build_rail()
+        self._build_topbar()
+        self.container = ctk.CTkFrame(self, fg_color="transparent")
+        self.container.grid(row=1, column=1, sticky="nsew")
+        self.container.grid_columnconfigure(0, weight=1)
+        self.container.grid_rowconfigure(0, weight=1)
+        self._build_actionbar()
 
+        self.pages: dict[str, ctk.CTkBaseClass] = {}
+        for name, _, _ in PAGES:
+            page = ctk.CTkScrollableFrame(
+                self.container, fg_color="transparent", scrollbar_button_color=T.BORDER_STRONG,
+                scrollbar_button_hover_color=T.SUBTLE,
+            )
+            page.grid_columnconfigure(0, weight=1)
+            self.pages[name] = page
+        self._build_play(self.pages["Play"])
+        self._build_settings(self.pages["Settings"])
+        self._build_runtimes(self.pages["Runtimes"])
+        self._build_advanced(self.pages["Advanced"])
+        self._build_log(self.pages["Log"])
+        self.current = ""
+        self.show("Play")
+
+        self._watch_graphics()
         self.protocol("WM_DELETE_WINDOW", self._close)
         self.after(100, self._drain)
+        self.after(200, self._load_settings, True)
+        threading.Thread(target=self._detect_card, daemon=True).start()
 
-    # ---- helpers -------------------------------------------------------
+    # ---- variables -----------------------------------------------------
 
-    def _var(self, name: str) -> tk.Variable:
-        value = getattr(self.config_, name)
-        if isinstance(value, bool):
-            var: tk.Variable = tk.BooleanVar(value=value)
-        elif isinstance(value, int):
-            var = tk.StringVar(value=str(value))
-        else:
-            var = tk.StringVar(value=value)
-        self.vars[name] = var
-        return var
+    def _make_vars(self) -> None:
+        for f in fields(self.config_):
+            if f.name == "extra_env":
+                continue
+            value = getattr(self.config_, f.name)
+            if isinstance(value, bool):
+                self.vars[f.name] = tk.BooleanVar(value=value)
+            else:
+                self.vars[f.name] = tk.StringVar(value=str(value))
+        res = self.by_key.get("resolution")
+        if res and self.vars["resolution"].get() not in res.values:
+            self.vars["resolution"].set("default")
+        for option in self.options:
+            if not option.at_launch:
+                self.option_vars[option.key] = tk.StringVar(value="default")
+
+    def _watch_graphics(self) -> None:
+        for name in ("console", "resolution"):
+            self.vars[name].trace_add("write", lambda *_: self._graphics_changed())
+        for key in (
+            "upscaler", "upscaler_mode", "frame_generation", "frame_generator",
+            "ray_reconstruction", "neural_rendering", "frame_warp",
+        ):
+            self.option_vars[key].trace_add("write", lambda *_: self._graphics_changed())
+        self.vars["vram_gb"].trace_add("write", lambda *_: self._graphics_changed())
+        self.vars["use_mfg_unlocker"].trace_add("write", lambda *_: self._graphics_changed())
+        self.vars["game_dir"].trace_add("write", lambda *_: self._soon_refresh_checks())
+        self.vars["engine_dir"].trace_add("write", lambda *_: self._soon_refresh_checks())
+        self._refresh_graphics()
+        self._refresh_checks()
+
+    def ov(self, key: str) -> tk.StringVar:
+        return self.option_vars[key]
+
+    def _values(self) -> dict[str, str]:
+        return {k: v.get() for k, v in self.option_vars.items()}
 
     def _collect(self) -> cfg.Config:
         """Copy the form into the config."""
@@ -96,111 +170,234 @@ class App(ctk.CTk):
             self.config_.extra_env = self.extra_env_box.get("1.0", "end").strip()
         return self.config_
 
-    def _folder_row(self, parent, label: str, name: str, row: int) -> None:
-        ctk.CTkLabel(parent, text=label, anchor="w").grid(row=row, column=0, sticky="w", padx=PAD, pady=6)
-        ctk.CTkEntry(parent, textvariable=self._var(name)).grid(row=row, column=1, sticky="ew", pady=6)
+    def _set_icon(self) -> None:
+        try:
+            path = asset("haptixJI.ico")
+            if path.is_file():
+                self.iconbitmap(str(path))
+        except Exception:  # noqa: BLE001 - an icon is never worth a crash
+            pass
 
-        def pick() -> None:
-            chosen = filedialog.askdirectory(title=label)
-            if chosen:
-                self.vars[name].set(chosen)
+    # ---- shell ---------------------------------------------------------
 
-        ctk.CTkButton(parent, text="Browse", width=80, command=pick).grid(row=row, column=2, padx=PAD, pady=6)
+    def _build_rail(self) -> None:
+        rail = ctk.CTkFrame(self, fg_color=T.ELEV, corner_radius=0, width=220)
+        rail.grid(row=0, column=0, rowspan=3, sticky="nsw")
+        rail.grid_propagate(False)
+        rail.grid_rowconfigure(10, weight=1)
 
-    # ---- tabs ----------------------------------------------------------
+        logo = ctk.CTkFrame(rail, fg_color="transparent")
+        logo.grid(row=0, column=0, sticky="w", padx=22, pady=(26, 24))
+        ctk.CTkLabel(logo, text="haptix", font=T.font(24, True), text_color=T.FG).pack(side="left")
+        ctk.CTkLabel(logo, text="JI", font=T.font(24, True), text_color=T.ACCENT).pack(side="left")
 
-    def _build_play(self, tab) -> None:
-        tab.grid_columnconfigure(1, weight=1)
-
-        # What is ready and what is not.
-        self.check_box = ctk.CTkFrame(tab)
-        self.check_box.grid(row=0, column=0, columnspan=3, sticky="ew", padx=PAD, pady=(PAD, 8))
-        self.check_labels: list[ctk.CTkLabel] = []
-        for _ in range(3):
-            label = ctk.CTkLabel(self.check_box, text="", anchor="w", justify="left", wraplength=780)
-            label.pack(fill="x", padx=12, pady=3)
-            self.check_labels.append(label)
-
-        ctk.CTkLabel(tab, text="Game folder", anchor="w").grid(row=1, column=0, sticky="w", padx=PAD, pady=6)
-        ctk.CTkEntry(tab, textvariable=self._var("game_dir")).grid(row=1, column=1, sticky="ew", pady=6)
-        ctk.CTkButton(tab, text="Browse", width=80, command=self._pick_game).grid(row=1, column=2, padx=PAD, pady=6)
-
-        ctk.CTkLabel(tab, text="Console preset", anchor="w").grid(row=2, column=0, sticky="w", padx=PAD, pady=6)
-        ctk.CTkOptionMenu(tab, values=list(CONSOLES), variable=self._var("console")).grid(row=2, column=1, sticky="w", pady=6)
-
-        ctk.CTkLabel(tab, text="Resolution", anchor="w").grid(row=3, column=0, sticky="w", padx=PAD, pady=6)
-        res = schema.by_key(self.options).get("resolution")
-        values = list(res.values) if res else ["default"]
-        current = self.config_.resolution if self.config_.resolution in values else "default"
-        self._var("resolution").set(current)
-        ctk.CTkOptionMenu(tab, values=values, variable=self.vars["resolution"]).grid(row=3, column=1, sticky="w", pady=6)
-
-        checks = ctk.CTkFrame(tab, fg_color="transparent")
-        checks.grid(row=4, column=0, columnspan=3, sticky="w", padx=PAD, pady=4)
-        for i, (name, text) in enumerate(
-            (
-                ("ultrawide", "Ultrawide support"),
-                ("vsync", "V-Sync"),
-                ("allow_tearing", "Allow tearing"),
-                ("async_compute", "Async compute"),
-                ("perf_overlay", "Performance overlay"),
+        self.nav: dict[str, tuple[ctk.CTkFrame, ctk.CTkButton]] = {}
+        for i, (name, glyph, _) in enumerate(PAGES, start=1):
+            row = ctk.CTkFrame(rail, fg_color="transparent")
+            row.grid(row=i, column=0, sticky="ew", padx=(0, 12), pady=2)
+            bar = ctk.CTkFrame(row, width=4, height=26, fg_color="transparent", corner_radius=2)
+            bar.pack(side="left", padx=(8, 6))
+            button = ctk.CTkButton(
+                row, text=f"{glyph}   {name}", anchor="w", height=40, corner_radius=10,
+                fg_color="transparent", hover_color=T.HOVER, text_color=T.MUTED, font=T.font(14),
+                command=lambda n=name: self.show(n),
             )
-        ):
-            ctk.CTkCheckBox(checks, text=text, variable=self._var(name)).grid(row=i // 3, column=i % 3, sticky="w", padx=8, pady=4)
+            button.pack(side="left", fill="x", expand=True)
+            self.nav[name] = (bar, button)
 
-        play_row = ctk.CTkFrame(tab, fg_color="transparent")
-        play_row.grid(row=5, column=0, columnspan=3, sticky="w", padx=PAD, pady=(12, 4))
-        self.play_btn = ctk.CTkButton(play_row, text="Play", width=180, height=46, font=ctk.CTkFont(size=16, weight="bold"), command=self._play)
-        self.play_btn.pack(side="left", padx=6)
-        self.stop_btn = ctk.CTkButton(play_row, text="Stop", width=80, height=46, fg_color="#8a3030", hover_color="#a33c3c", command=self.runner.stop)
-        self.stop_btn.pack(side="left", padx=6)
+        foot = ctk.CTkFrame(rail, fg_color="transparent")
+        foot.grid(row=11, column=0, sticky="sw", padx=22, pady=20)
+        ctk.CTkLabel(foot, text=RELEASE_NAME, font=T.font(12, True), text_color=T.MUTED, anchor="w").pack(anchor="w")
+        ctk.CTkLabel(foot, text=f"v{__version__} \u00b7 engine VODKA", font=T.font(11), text_color=T.SUBTLE, anchor="w").pack(anchor="w")
 
-        ctk.CTkLabel(tab, text="First-time setup, in this order", anchor="w", font=ctk.CTkFont(size=13, weight="bold")).grid(row=6, column=0, columnspan=3, sticky="w", padx=PAD, pady=(14, 2))
-        setup = ctk.CTkFrame(tab, fg_color="transparent")
-        setup.grid(row=7, column=0, columnspan=3, sticky="w", padx=PAD, pady=2)
-        self.nv_btn = ctk.CTkButton(setup, text="1. NVIDIA driver setup", width=170, command=self._nvprofile)
-        self.nv_btn.pack(side="left", padx=6)
-        self.install_btn = ctk.CTkButton(setup, text="2. Install runtimes", width=150, command=self._install_runtimes)
-        self.install_btn.pack(side="left", padx=6)
-        self.prep_btn = ctk.CTkButton(setup, text="3. Prepare shaders", width=150, command=self._prepare)
-        self.prep_btn.pack(side="left", padx=6)
-        ctk.CTkOptionMenu(setup, values=list(PREPARE_MODES), variable=self._var("prepare_mode"), width=100).pack(side="left", padx=6)
-        ctk.CTkLabel(tab, text="Shader preparation takes a long time the first time. 'full' avoids stutter later.", text_color="gray", anchor="w").grid(row=8, column=0, columnspan=3, sticky="w", padx=PAD + 6)
+    def _build_topbar(self) -> None:
+        bar = ctk.CTkFrame(self, fg_color="transparent", height=76)
+        bar.grid(row=0, column=1, sticky="ew", padx=PAD + 6, pady=(18, 0))
+        bar.grid_columnconfigure(0, weight=1)
+        titles = ctk.CTkFrame(bar, fg_color="transparent")
+        titles.grid(row=0, column=0, sticky="w")
+        self.page_title = ctk.CTkLabel(titles, text="", font=T.font(26, True), text_color=T.FG, anchor="w")
+        self.page_title.pack(anchor="w")
+        self.page_sub = ctk.CTkLabel(titles, text="", font=T.font(13), text_color=T.MUTED, anchor="w")
+        self.page_sub.pack(anchor="w")
+        self.pill = ctk.CTkLabel(
+            bar, text="\u25cf  Ready", font=T.font(12, True), text_color=T.OK, fg_color=T.SURFACE,
+            corner_radius=14, height=28, padx=14,
+        )
+        self.pill.grid(row=0, column=1, sticky="e")
 
-        self.status = ctk.CTkLabel(tab, text="Ready.", anchor="w", justify="left", wraplength=800)
-        self.status.grid(row=9, column=0, columnspan=3, sticky="w", padx=PAD, pady=(12, 0))
+    def _build_actionbar(self) -> None:
+        wrap = ctk.CTkFrame(self, fg_color=T.ELEV, corner_radius=0)
+        wrap.grid(row=2, column=1, sticky="ew")
+        wrap.grid_columnconfigure(0, weight=1)
+        ctk.CTkFrame(wrap, height=1, fg_color=T.BORDER, corner_radius=0).grid(row=0, column=0, columnspan=3, sticky="ew")
+        self.status = ctk.CTkLabel(
+            wrap, text="Ready.", font=T.font(13), text_color=T.MUTED, anchor="w", justify="left", wraplength=560
+        )
+        self.status.grid(row=1, column=0, sticky="w", padx=PAD + 6, pady=14)
+        self.stop_btn = quiet_button(wrap, "Stop", self.runner.stop, width=84, height=44)
+        self.stop_btn.grid(row=1, column=1, padx=6, pady=14)
+        self.play_btn = primary_button(wrap, "\u25b6   PLAY", self._play, width=180, height=44, size=15)
+        self.play_btn.grid(row=1, column=2, padx=(6, PAD + 6), pady=14)
 
-        self.vars["game_dir"].trace_add("write", lambda *_: self._soon_refresh_checks())
-        self._refresh_checks()
+    def show(self, name: str) -> None:
+        if name == self.current:
+            return
+        if self.current:
+            self.pages[self.current].grid_remove()
+        self.pages[name].grid(row=0, column=0, sticky="nsew", padx=(PAD + 6, PAD), pady=(14, 8))
+        self.current = name
+        for key, (bar, button) in self.nav.items():
+            active = key == name
+            bar.configure(fg_color=T.ACCENT if active else "transparent")
+            button.configure(fg_color=T.SURFACE if active else "transparent", text_color=T.FG if active else T.MUTED)
+        info = next(p for p in PAGES if p[0] == name)
+        self.page_title.configure(text=info[0])
+        self.page_sub.configure(text=info[2])
 
-    def _build_advanced(self, tab) -> None:
-        tab.grid_columnconfigure(1, weight=1)
-        self._folder_row(tab, "Engine folder", "engine_dir", 0)
-        ctk.CTkLabel(tab, text="The folder with vodka.exe. An installed launcher fills this in by itself.", text_color="gray", anchor="w").grid(row=1, column=0, columnspan=3, sticky="w", padx=PAD)
+    # ---- play page -----------------------------------------------------
 
-        ctk.CTkLabel(tab, text="Memory limits in MB (0 = automatic)", anchor="w", font=ctk.CTkFont(size=13, weight="bold")).grid(row=2, column=0, columnspan=3, sticky="w", padx=PAD, pady=(18, 4))
-        limits = ctk.CTkFrame(tab, fg_color="transparent")
-        limits.grid(row=3, column=0, columnspan=3, sticky="w", padx=PAD)
-        ctk.CTkLabel(limits, text="Texture streaming").pack(side="left")
-        ctk.CTkEntry(limits, textvariable=self._var("stream_budget_mb"), width=80).pack(side="left", padx=(6, 18))
-        ctk.CTkLabel(limits, text="Card budget").pack(side="left")
-        ctk.CTkEntry(limits, textvariable=self._var("card_budget_mb"), width=80).pack(side="left", padx=6)
-        ctk.CTkLabel(tab, text="Lower streaming (for example 3000) if you run out of video memory. Far textures thin first.", text_color="gray", anchor="w").grid(row=4, column=0, columnspan=3, sticky="w", padx=PAD, pady=(2, 0))
+    def _build_play(self, page) -> None:
+        page.grid_columnconfigure(0, weight=5, uniform="play")
+        page.grid_columnconfigure(1, weight=4, uniform="play")
 
-        ctk.CTkLabel(tab, text="Measuring", anchor="w", font=ctk.CTkFont(size=13, weight="bold")).grid(row=5, column=0, columnspan=3, sticky="w", padx=PAD, pady=(18, 4))
-        measure = ctk.CTkFrame(tab, fg_color="transparent")
-        measure.grid(row=6, column=0, columnspan=3, sticky="w", padx=PAD)
-        ctk.CTkCheckBox(measure, text="Profile run (write a timing report)", variable=self._var("profile_run")).pack(side="left", padx=(0, 16))
-        ctk.CTkCheckBox(measure, text="Detailed", variable=self._var("profile_detail")).pack(side="left")
-        ctk.CTkLabel(tab, text="After a run, the report is profile-log.txt in the engine's data folder.", text_color="gray", anchor="w").grid(row=7, column=0, columnspan=3, sticky="w", padx=PAD, pady=(2, 0))
+        # Graphics
+        g = card(page)
+        g.grid(row=0, column=0, rowspan=4, sticky="nsew", padx=(0, 12), pady=(0, 12))
+        page.grid_rowconfigure(3, weight=1)
+        g.grid_columnconfigure(1, weight=1)
+        heading(g, "Graphics").grid(row=0, column=0, columnspan=2, sticky="w", padx=PAD, pady=(16, 8))
 
-        ctk.CTkLabel(tab, text="Extra environment variables (one KEY=VALUE per line)", anchor="w", font=ctk.CTkFont(size=13, weight="bold")).grid(row=8, column=0, columnspan=3, sticky="w", padx=PAD, pady=(18, 4))
-        self.extra_env_box = ctk.CTkTextbox(tab, height=90)
-        self.extra_env_box.grid(row=9, column=0, columnspan=3, sticky="ew", padx=PAD)
-        self.extra_env_box.insert("1.0", self.config_.extra_env)
-        ctk.CTkLabel(tab, text="Extra game arguments", anchor="w", font=ctk.CTkFont(size=13, weight="bold")).grid(row=10, column=0, columnspan=3, sticky="w", padx=PAD, pady=(14, 4))
-        ctk.CTkEntry(tab, textvariable=self._var("extra_args")).grid(row=11, column=0, columnspan=3, sticky="ew", padx=PAD)
-        self.vars["engine_dir"].trace_add("write", lambda *_: self._soon_refresh_checks())
+        def row(n: int, title: str, hint: str = "") -> ctk.CTkFrame:
+            left = ctk.CTkFrame(g, fg_color="transparent")
+            left.grid(row=n, column=0, sticky="nw", padx=(PAD, 10), pady=6)
+            ctk.CTkLabel(left, text=title, font=T.font(13, True), text_color=T.FG, anchor="w").pack(anchor="w")
+            if hint:
+                ctk.CTkLabel(left, text=hint, font=T.font(11), text_color=T.SUBTLE, anchor="w", justify="left", wraplength=140).pack(anchor="w")
+            right = ctk.CTkFrame(g, fg_color="transparent")
+            right.grid(row=n, column=1, sticky="ew", padx=(0, PAD), pady=6)
+            return right
+
+        # Preset
+        right = row(1, "Preset", "Applies a bundle of the choices below")
+        self.preset_seg = Segmented(
+            right, [(p.id, p.label) for p in graphics.presets()], self._apply_preset
+        )
+        self.preset_seg.pack(anchor="w")
+
+        # Console
+        right = row(2, "Console profile", "Series S uses less video memory. Series X shows more detail.")
+        Segmented(right, [("series-s", "Series S"), ("series-x", "Series X")], self.vars["console"].set).bind_var(
+            self.vars["console"]
+        ).pack(anchor="w")
+
+        # Resolution
+        right = row(3, "Resolution", "The size of the picture on your screen")
+        self.res_select = Select(right, self.vars["resolution"], self._resolution_options(), width=280)
+        self.res_select.pack(anchor="w")
+        self.res_hint = ctk.CTkLabel(right, text="", font=T.font(12), text_color=T.MUTED, anchor="w")
+        self.res_hint.pack(anchor="w", pady=(4, 0))
+
+        # Upscaler
+        right = row(4, "Upscaler")
+        Segmented(
+            right, [("off", "Off"), ("dlss", "DLSS"), ("fsr", "FSR"), ("xess", "XeSS")], self.ov("upscaler").set
+        ).bind_var(self.ov("upscaler"), lambda v: self._effective_upscaler() if v == "default" else v).pack(anchor="w")
+        self.mode_select = Select(right, self.ov("upscaler_mode"), self._mode_options(), width=280)
+        self.mode_select.pack(anchor="w", pady=(8, 0))
+
+        # Frame generation
+        right = row(5, "Frame generation")
+        Segmented(
+            right, [("off", "Off"), ("2x", "2\u00d7"), ("3x", "3\u00d7"), ("4x", "4\u00d7")], self.ov("frame_generation").set
+        ).bind_var(self.ov("frame_generation"), lambda v: "off" if v == "default" else v).pack(anchor="w")
+        self.gen_frame = ctk.CTkFrame(right, fg_color="transparent")
+        ctk.CTkLabel(self.gen_frame, text="Frame generator", font=T.font(12), text_color=T.MUTED).pack(side="left", padx=(0, 10))
+        Select(
+            self.gen_frame, self.ov("frame_generator"),
+            [("default", "Default"), ("dlss", "DLSS"), ("fsr", "FSR"), ("xess", "XeSS")], width=150,
+        ).pack(side="left")
+        self.gen_frame.pack(anchor="w", pady=(8, 0))
+
+        # FPS cap
+        right = row(6, "FPS cap")
+        Segmented(
+            right, [("20", "20"), ("30", "30"), ("40", "40"), ("60", "60")], self.ov("frame_rate").set
+        ).bind_var(self.ov("frame_rate")).pack(anchor="w")
+
+        # Extras
+        right = row(7, "Extras", "Each one uses more video memory")
+        extras = ctk.CTkFrame(right, fg_color="transparent")
+        extras.pack(anchor="w")
+        Toggle(extras, self.ov("ray_reconstruction"), "Ray Reconstruction").grid(row=0, column=0, sticky="w", pady=3, padx=(0, 18))
+        Toggle(extras, self.ov("frame_warp"), "Frame Warp").grid(row=0, column=1, sticky="w", pady=3)
+        Toggle(extras, self.ov("neural_rendering"), "Neural Rendering").grid(row=1, column=0, sticky="w", pady=3, padx=(0, 18))
+
+        # Video memory
+        self.meter = FitMeter(g)
+        self.meter.grid(row=8, column=0, columnspan=2, sticky="ew", padx=PAD, pady=(6, 4))
+        self.trim_bar = ctk.CTkFrame(g, fg_color="transparent")
+        self.trim_bar.grid(row=9, column=0, columnspan=2, sticky="ew", padx=PAD, pady=(0, 16))
+        self.trim_btn = quiet_button(self.trim_bar, "Trim to fit", self._trim, width=110)
+        self.undo_btn = quiet_button(self.trim_bar, "Undo", self._undo_trim, width=80)
+        self.trim_note = ctk.CTkLabel(self.trim_bar, text="", font=T.font(12), text_color=T.MUTED, anchor="w", justify="left", wraplength=460)
+
+        # Game
+        game = card(page)
+        game.grid(row=0, column=1, sticky="new", pady=(0, 12))
+        game.grid_columnconfigure(0, weight=1)
+        heading(game, "Game").grid(row=0, column=0, columnspan=2, sticky="w", padx=PAD, pady=(16, 8))
+        entry(game, self.vars["game_dir"]).grid(
+            row=1, column=0, sticky="ew", padx=(PAD, 8), pady=(0, 8)
+        )
+        quiet_button(game, "Browse", self._pick_game, width=84).grid(row=1, column=1, padx=(0, PAD), pady=(0, 8))
+        self.chips = ctk.CTkFrame(game, fg_color="transparent")
+        self.chips.grid(row=2, column=0, columnspan=2, sticky="w", padx=PAD - 4, pady=(0, 4))
+        self.chip_labels: list[ctk.CTkLabel] = []
+        for _ in range(3):
+            chip = ctk.CTkLabel(self.chips, text="", font=T.font(12, True), fg_color=T.SURFACE, corner_radius=12, height=26, padx=12)
+            chip.pack(side="left", padx=4)
+            self.chip_labels.append(chip)
+        self.check_hint = ctk.CTkLabel(game, text="", font=T.font(12), text_color=T.MUTED, anchor="w", justify="left", wraplength=290)
+        self.check_hint.grid(row=3, column=0, columnspan=2, sticky="w", padx=PAD, pady=(0, 16))
+
+        # First-time setup
+        setup = card(page)
+        setup.grid(row=1, column=1, sticky="new", pady=(0, 12))
+        setup.grid_columnconfigure(0, weight=1)
+        heading(setup, "First-time setup", "in this order").grid(row=0, column=0, columnspan=3, sticky="w", padx=PAD, pady=(16, 8))
+
+        def step(n: int, title: str, sub: str) -> ctk.CTkFrame:
+            line = ctk.CTkFrame(setup, fg_color="transparent")
+            line.grid(row=n, column=0, columnspan=3, sticky="ew", padx=PAD, pady=7)
+            ctk.CTkLabel(
+                line, text=str(n), width=28, height=28, corner_radius=14, fg_color=T.SURFACE,
+                text_color=T.ACCENT, font=T.font(13, True),
+            ).pack(side="left", anchor="n", padx=(0, 12))
+            action = ctk.CTkFrame(line, fg_color="transparent")
+            action.pack(side="right", anchor="n", padx=(8, 0))
+            text = ctk.CTkFrame(line, fg_color="transparent")
+            text.pack(side="left", fill="x", expand=True)
+            ctk.CTkLabel(text, text=title, font=T.font(13, True), text_color=T.FG, anchor="w").pack(anchor="w")
+            ctk.CTkLabel(text, text=sub, font=T.font(11), text_color=T.SUBTLE, anchor="w", justify="left", wraplength=190).pack(anchor="w")
+            return action
+
+        self.nv_btn = quiet_button(step(1, "NVIDIA driver", "Stops device resets on cards with 8 to 10 GB"), "Apply", self._nvprofile, width=90)
+        self.nv_btn.pack()
+        self.install_btn = quiet_button(step(2, "Runtimes", "DLSS, frame generation and more"), "Install", self._install_runtimes, width=90)
+        self.install_btn.pack()
+        action = step(3, "Shaders", "Slow the first time. 'full' avoids stutter later.")
+        Select(action, self.vars["prepare_mode"], [(m, m) for m in PREPARE_MODES], width=90).pack(pady=(0, 6))
+        self.prep_btn = quiet_button(action, "Prepare", self._prepare, width=90)
+        self.prep_btn.pack()
+        setup.grid_rowconfigure(4, minsize=10)
+
+        # This PC
+        pc = card(page)
+        pc.grid(row=2, column=1, sticky="new", pady=(0, 12))
+        heading(pc, "Your PC").grid(row=0, column=0, sticky="w", padx=PAD, pady=(16, 6))
+        self.pc_label = ctk.CTkLabel(pc, text="Looking for your graphics card\u2026", font=T.font(13), text_color=T.FG, anchor="w", justify="left", wraplength=330)
+        self.pc_label.grid(row=1, column=0, sticky="w", padx=PAD, pady=(0, 16))
 
     def _pick_game(self) -> None:
         chosen = filedialog.askdirectory(title="Game folder")
@@ -213,73 +410,384 @@ class App(ctk.CTk):
             chosen = str(found)
         self.vars["game_dir"].set(chosen)
 
-    def _soon_refresh_checks(self) -> None:
-        if self._refresh_job is not None:
-            self.after_cancel(self._refresh_job)
-        self._refresh_job = self.after(400, self._refresh_checks)
+    # ---- graphics ------------------------------------------------------
 
-    def _refresh_checks(self) -> None:
-        self._refresh_job = None
-        probe = cfg.Config(
-            game_dir=self.vars["game_dir"].get() if "game_dir" in self.vars else self.config_.game_dir,
-            engine_dir=self.vars["engine_dir"].get() if "engine_dir" in self.vars else self.config_.engine_dir,
+    def _nvidia(self) -> bool:
+        return self.hardware.nvidia if self.hardware else True
+
+    def _effective_upscaler(self) -> str:
+        return graphics.effective_upscaler("default", self._nvidia())
+
+    def _resolution_options(self) -> list[tuple[str, str]]:
+        console = self.vars["console"].get() if "console" in self.vars else "series-s"
+        name = "Series S" if console == "series-s" else "Series X"
+        default = graphics.output_size(console, "default")
+        out = [("default", f"Default ({graphics.label(default)} \u00b7 {name})")]
+        res = self.by_key.get("resolution")
+        out += [(c, graphics.label(c)) for c in (res.choices if res else ())]
+        return out
+
+    def _mode_options(self) -> list[tuple[str, str]]:
+        console = self.vars["console"].get() if "console" in self.vars else "series-s"
+        res = self.vars["resolution"].get() if "resolution" in self.vars else "default"
+        up = self.ov("upscaler").get() if "upscaler" in self.option_vars else "default"
+        nv = self._nvidia()
+        out: list[tuple[str, str]] = []
+        for mode in ("default", *self.by_key["upscaler_mode"].choices):
+            size = graphics.render_dimensions(console, res, mode, up, nv)
+            if mode == "default":
+                text = f"Auto ({graphics.label(graphics.default_mode(console))})"
+            else:
+                text = graphics.label(mode)
+            out.append((mode, f"{text} \u00b7 {size}" if size else text))
+        return out
+
+    def _graphics_changed(self) -> None:
+        if self._graphics_job is None:
+            self._graphics_job = self.after_idle(self._refresh_graphics)
+
+    def _current_hw(self) -> graphics.Hardware | None:
+        try:
+            gb = int(str(self.vars["vram_gb"].get()).strip() or 0)
+        except ValueError:
+            gb = 0
+        return hardware.manual(gb) if gb > 0 else self.hardware
+
+    def _refresh_graphics(self) -> None:
+        self._graphics_job = None
+        console = self.vars["console"].get()
+        resolution = self.vars["resolution"].get()
+        values = self._values()
+        up = values["upscaler"]
+        nv = self._nvidia()
+
+        self.res_select.set_options(self._resolution_options())
+        self.mode_select.set_options(self._mode_options())
+        output = graphics.output_size(console, resolution)
+        size = graphics.render_dimensions(console, resolution, values["upscaler_mode"], up, nv)
+        eff_up = graphics.effective_upscaler(up, nv)
+        if size and eff_up != "off" and size != graphics.label(output):
+            hint = f"Renders at {size}, upscaled to {graphics.label(output)}"
+        elif size and eff_up != "off":
+            hint = f"Native {graphics.label(output)}, no upscaling"
+        else:
+            hint = f"Output {graphics.label(output)}"
+        self.res_hint.configure(text=hint)
+        if values["frame_generation"] in ("2x", "3x", "4x"):
+            self.gen_frame.pack(anchor="w", pady=(8, 0))
+        else:
+            self.gen_frame.pack_forget()
+
+        options = graphics.presets(nv)
+        self.preset_seg.show(
+            graphics.matching_preset(options, console, bool(self.vars["use_mfg_unlocker"].get()), values) or ""
         )
-        shown = check_status(probe)
-        for label, check in zip(self.check_labels, shown):
-            label.configure(text=("\u2714  " if check.ok else "\u2718  ") + check.text, text_color="#6fcf97" if check.ok else "#eb8f8f")
-        for label in self.check_labels[len(shown):]:
-            label.configure(text="")
 
-    def _build_settings(self, tab) -> None:
-        top = ctk.CTkFrame(tab, fg_color="transparent")
-        top.pack(fill="x", padx=PAD, pady=(PAD, 0))
-        ctk.CTkButton(top, text="Load from file", width=120, command=self._load_settings).pack(side="left")
-        ctk.CTkButton(top, text="Save to file", width=120, command=self._save_settings).pack(side="left", padx=8)
-        ctk.CTkLabel(top, text="'default' keeps the game's own value.", text_color="gray").pack(side="left", padx=8)
+        hw = self._current_hw()
+        if hw is not None:
+            arch = f" ({hw.arch.title()})" if hw.arch != "unknown" else ""
+            self.pc_label.configure(text=f"{hw.name}{arch}\n{hw.vram_gb:g} GB video memory")
+        elif self.hardware_state == "missing":
+            self.pc_label.configure(text="No NVIDIA card found.\nSet your video memory on the Advanced page.")
+        for widget in (self.trim_btn, self.undo_btn, self.trim_note):
+            widget.pack_forget()
+        if hw is None:
+            if self.hardware_state == "pending":
+                self.meter.set_message("Looking for your graphics card\u2026")
+            else:
+                self.meter.set_message(
+                    "No NVIDIA card was found, so there is nothing to compare with. "
+                    "Set your video memory on the Advanced page to see the estimate."
+                )
+            return
+        fit = graphics.evaluate(hw, console, resolution, values)
+        self.meter.set_fit(fit)
+        # An undo offer is only good while nothing else has changed.
+        signature = (console, resolution, tuple(sorted(values.items())))
+        if self._trim_undo is not None and signature != self._trim_signature:
+            self._trim_undo = None
+        if self._trim_undo is not None:
+            self.undo_btn.pack(side="left")
+            self.trim_note.configure(text="Settings trimmed.")
+            self.trim_note.pack(side="left", padx=10)
+        elif fit.verdict == "over" and fit.trims:
+            names = ", ".join(graphics.label(k.replace("_", " ")) for k, _ in fit.trims)
+            self.trim_btn.pack(side="left")
+            self.trim_note.configure(text=f"Would switch off: {names}")
+            self.trim_note.pack(side="left", padx=10)
 
-        body = ctk.CTkScrollableFrame(tab)
-        body.pack(fill="both", expand=True, padx=PAD, pady=PAD)
-        body.grid_columnconfigure(1, weight=1)
-        row = 0
+    def _set_value(self, key: str, value: str) -> None:
+        if key == "console":
+            self.vars["console"].set(value)
+        else:
+            self.ov(key).set(value)
+
+    def _trim(self) -> None:
+        console = self.vars["console"].get()
+        fit = graphics.evaluate(self._current_hw(), console, self.vars["resolution"].get(), self._values())
+        if not fit.trims:
+            return
+        undo = {}
+        for key, value in fit.trims:
+            undo[key] = self.vars["console"].get() if key == "console" else self.ov(key).get()
+            self._set_value(key, value)
+        self._trim_undo = undo
+        self._trim_signature = (
+            self.vars["console"].get(), self.vars["resolution"].get(), tuple(sorted(self._values().items()))
+        )
+        self._refresh_graphics()
+
+    def _undo_trim(self) -> None:
+        undo, self._trim_undo = self._trim_undo, None
+        for key, value in (undo or {}).items():
+            self._set_value(key, value)
+        self._refresh_graphics()
+
+    def _apply_preset(self, preset_id: str) -> None:
+        preset = next((p for p in graphics.presets(self._nvidia()) if p.id == preset_id), None)
+        if preset is None:
+            return
+        self.vars["console"].set(preset.console)
+        if preset.use_mfg_unlocker:
+            self.vars["use_mfg_unlocker"].set(True)
+        for key, value in preset.settings.items():
+            if key in self.option_vars:
+                self.option_vars[key].set(value)
+        self.status.configure(text=f"Applied the {preset.label} preset. Nothing is saved until you press Play.")
+
+    # ---- settings page -------------------------------------------------
+
+    def _build_settings(self, page) -> None:
+        top = ctk.CTkFrame(page, fg_color="transparent")
+        top.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        self.search = tk.StringVar()
+        ctk.CTkLabel(top, text="Search", font=T.font(13), text_color=T.MUTED).grid(row=0, column=0, padx=(2, 10))
+        entry(top, self.search).grid(row=0, column=1, sticky="ew", padx=(0, 10))
+        top.grid_columnconfigure(0, weight=0)
+        top.grid_columnconfigure(1, weight=1)
+        quiet_button(top, "Load from file", self._load_settings, width=120).grid(row=0, column=2, padx=4)
+        quiet_button(top, "Save to file", self._save_settings, width=110).grid(row=0, column=3, padx=(4, 0))
+        ctk.CTkLabel(
+            page, text="'Default' keeps the game's own value. Choices made on the Play page appear here too.",
+            font=T.font(12), text_color=T.SUBTLE, anchor="w",
+        ).grid(row=1, column=0, sticky="w", pady=(0, 10))
+
+        body = ctk.CTkFrame(page, fg_color="transparent")
+        body.grid(row=2, column=0, sticky="ew")
+        body.grid_columnconfigure(0, weight=1)
+        self._groups: list[tuple[ctk.CTkFrame, list[tuple[ctk.CTkFrame, str]]]] = []
         for group, opts in schema.grouped(self.options).items():
-            ctk.CTkLabel(body, text=group, font=ctk.CTkFont(size=16, weight="bold")).grid(row=row, column=0, columnspan=2, sticky="w", pady=(14, 4))
-            row += 1
+            box = card(body)
+            ctk.CTkLabel(box, text=group.upper(), font=T.font(11, True), text_color=T.ACCENT, anchor="w").pack(
+                anchor="w", padx=PAD, pady=(14, 4)
+            )
+            rows: list[tuple[ctk.CTkFrame, str]] = []
             for o in opts:
                 if o.at_launch:
-                    continue  # resolution lives on the Play tab
-                text = o.label + ("  (needs restart)" if o.applies == "restart" else "")
-                ctk.CTkLabel(body, text=text, anchor="w").grid(row=row, column=0, sticky="w", padx=(0, 16), pady=2)
-                var = tk.StringVar(value="default")
-                self.option_vars[o.key] = var
-                ctk.CTkOptionMenu(body, values=list(o.values), variable=var, width=170).grid(row=row, column=1, sticky="w", pady=2)
-                ctk.CTkLabel(body, text=o.description, anchor="w", justify="left", text_color="gray", wraplength=640).grid(row=row + 1, column=0, columnspan=2, sticky="w", pady=(0, 6))
-                row += 2
-        self.after(200, self._load_settings, True)
+                    continue
+                item = ctk.CTkFrame(box, fg_color="transparent")
+                item.grid_columnconfigure(0, weight=1)
+                label = o.label + ("  \u00b7 needs restart" if o.applies == "restart" else "")
+                ctk.CTkLabel(item, text=label, font=T.font(13, True), text_color=T.FG, anchor="w").grid(row=0, column=0, sticky="w")
+                ctk.CTkLabel(
+                    item, text=o.description, font=T.font(12), text_color=T.SUBTLE, anchor="w", justify="left", wraplength=520
+                ).grid(row=1, column=0, sticky="w")
+                Select(
+                    item, self.option_vars[o.key], [(v, graphics.label(v) if v != "default" else "Default") for v in o.values], width=190
+                ).grid(row=0, column=1, rowspan=2, sticky="e", padx=(12, 0))
+                rows.append((item, f"{o.label} {o.description} {o.key} {group}".lower()))
+            self._groups.append((box, rows))
+        self.search.trace_add("write", lambda *_: self._filter_settings())
+        self._filter_settings()
 
-    def _build_runtimes(self, tab) -> None:
-        ctk.CTkLabel(tab, text="Optional libraries for upscaling and frame generation.", anchor="w").pack(fill="x", padx=PAD, pady=(PAD, 4))
-        self.runtime_box = ctk.CTkTextbox(tab, height=260)
-        self.runtime_box.pack(fill="x", padx=PAD, pady=4)
-        row = ctk.CTkFrame(tab, fg_color="transparent")
-        row.pack(fill="x", padx=PAD, pady=8)
-        ctk.CTkButton(row, text="Refresh", width=90, command=self._refresh_runtimes).pack(side="left")
-        self.install_btn2 = ctk.CTkButton(row, text="Install standard set", command=self._install_runtimes)
-        self.install_btn2.pack(side="left", padx=8)
-        ctk.CTkCheckBox(row, text="Use MFG unlocker", variable=self._var("use_mfg_unlocker")).pack(side="left", padx=16)
+    def _filter_settings(self) -> None:
+        needle = self.search.get().strip().lower()
+        for box, rows in self._groups:
+            box.pack_forget()
+            for item, _ in rows:
+                item.pack_forget()
+        for box, rows in self._groups:
+            shown = [item for item, text in rows if needle in text]
+            if not shown:
+                continue
+            box.pack(fill="x", pady=(0, 12))
+            for item in shown:
+                item.pack(fill="x", padx=PAD, pady=7)
+
+    def _ini_path(self):
+        c = cfg.Config(data_dir=str(self.vars["data_dir"].get()))
+        return settings_ini_path(c.effective_data_dir())
+
+    def _load_settings(self, quiet: bool = False) -> None:
+        path = self._ini_path()
+        try:
+            values = settings_ini.read_values(path, self.options)
+        except OSError as e:
+            if quiet is not True:
+                messagebox.showerror(APP_NAME, str(e))
+            return
+        for key, v in values.items():
+            if key in self.option_vars:
+                self.option_vars[key].set(v)
+        if quiet is not True:
+            self.status.configure(text=f"Loaded {path}")
+
+    def _save_settings(self, quiet: bool = False) -> None:
+        path = self._ini_path()
+        try:
+            ini = settings_ini.IniFile.load(path)
+            changed = settings_ini.apply_values(ini, self.options, {k: v.get() for k, v in self.option_vars.items()})
+            if changed or not path.exists():
+                ini.save(path)
+        except (OSError, ValueError) as e:
+            messagebox.showerror(APP_NAME, str(e))
+            return
+        if quiet is not True:
+            self.status.configure(text=f"Saved {len(changed)} change(s) to {path}")
+
+    # ---- runtimes page -------------------------------------------------
+
+    def _build_runtimes(self, page) -> None:
+        self.runtime_card = card(page)
+        self.runtime_card.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        self.runtime_card.grid_columnconfigure(1, weight=1)
+        row = ctk.CTkFrame(page, fg_color="transparent")
+        row.grid(row=1, column=0, sticky="w")
+        quiet_button(row, "Refresh", self._refresh_runtimes, width=90).pack(side="left")
+        self.install_btn2 = primary_button(row, "Install standard set", self._install_runtimes, width=170, height=32)
+        self.install_btn2.pack(side="left", padx=10)
+        ctk.CTkCheckBox(
+            row, text="Use the MFG unlocker (frame generation on RTX 20 and 30)", variable=self.vars["use_mfg_unlocker"],
+            fg_color=T.ACCENT, hover_color=T.ACCENT_HOVER, checkmark_color=T.ACCENT_FG, border_color=T.BORDER_STRONG,
+            text_color=T.FG, font=T.font(13),
+        ).pack(side="left", padx=14)
         self._refresh_runtimes()
 
-    def _build_log(self, tab) -> None:
-        self.log = ctk.CTkTextbox(tab, state="disabled", wrap="none")
-        self.log.pack(fill="both", expand=True, padx=PAD, pady=PAD)
-        row = ctk.CTkFrame(tab, fg_color="transparent")
-        row.pack(fill="x", padx=PAD, pady=(0, PAD))
-        ctk.CTkButton(row, text="Clear", width=80, command=self._clear_log).pack(side="left")
+    def _refresh_runtimes(self) -> None:
+        for child in self.runtime_card.winfo_children():
+            child.destroy()
+        engine = str(self.vars["engine_dir"].get())
+        ctk.CTkLabel(
+            self.runtime_card, text="Optional libraries for upscaling and frame generation",
+            font=T.font(13, True), text_color=T.FG, anchor="w",
+        ).grid(row=0, column=0, columnspan=3, sticky="w", padx=PAD, pady=(16, 8))
+        for i, (rt, ok) in enumerate(runtimes.status(engine), start=1):
+            ctk.CTkLabel(
+                self.runtime_card, text="\u25cf" if ok else "\u25cb", font=T.font(14), text_color=T.OK if ok else T.SUBTLE, width=24
+            ).grid(row=i, column=0, padx=(PAD, 6), pady=5)
+            name = rt.name + ("  (optional)" if rt.optional else "")
+            ctk.CTkLabel(self.runtime_card, text=name, font=T.font(13), text_color=T.FG, anchor="w").grid(row=i, column=1, sticky="w")
+            ctk.CTkLabel(
+                self.runtime_card, text="installed" if ok else "missing", font=T.font(12),
+                text_color=T.OK if ok else T.WARN, anchor="e",
+            ).grid(row=i, column=2, sticky="e", padx=PAD)
+        self.runtime_card.grid_rowconfigure(99, minsize=10)
 
-    # ---- actions -------------------------------------------------------
+    # ---- advanced page -------------------------------------------------
 
-    def _write(self, text: str) -> None:
+    def _build_advanced(self, page) -> None:
+        folders = card(page)
+        folders.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        folders.grid_columnconfigure(1, weight=1)
+        heading(folders, "Folders").grid(row=0, column=0, columnspan=3, sticky="w", padx=PAD, pady=(16, 6))
+        for n, (title, name, hint) in enumerate(
+            (
+                ("Engine", "engine_dir", "The folder with vodka.exe. An installed copy fills this in by itself."),
+                ("Data", "data_dir", "Settings and saves. Empty uses the engine's default."),
+                ("Cache", "cache_dir", "Prepared shaders. Empty uses the engine's default."),
+            ),
+            start=1,
+        ):
+            ctk.CTkLabel(folders, text=title, font=T.font(13, True), text_color=T.FG, anchor="w").grid(
+                row=n * 2 - 1, column=0, sticky="w", padx=(PAD, 12), pady=(8, 0)
+            )
+            entry(folders, self.vars[name]).grid(row=n * 2 - 1, column=1, sticky="ew", pady=(8, 0))
+            quiet_button(folders, "Browse", lambda v=self.vars[name]: self._pick_into(v), width=84).grid(
+                row=n * 2 - 1, column=2, padx=PAD, pady=(8, 0)
+            )
+            ctk.CTkLabel(folders, text=hint, font=T.font(11), text_color=T.SUBTLE, anchor="w").grid(
+                row=n * 2, column=1, sticky="w"
+            )
+        folders.grid_rowconfigure(9, minsize=12)
+
+        mem = card(page)
+        mem.grid(row=1, column=0, sticky="ew", pady=(0, 12))
+        heading(mem, "Memory").grid(row=0, column=0, columnspan=6, sticky="w", padx=PAD, pady=(16, 6))
+        for col, (title, name, width) in enumerate(
+            (("Texture streaming (MB)", "stream_budget_mb", 80), ("Card budget (MB)", "card_budget_mb", 80), ("Video memory (GB)", "vram_gb", 60))
+        ):
+            ctk.CTkLabel(mem, text=title, font=T.font(13), text_color=T.FG).grid(row=1, column=col * 2, padx=(PAD if col == 0 else 20, 8), sticky="w")
+            entry(mem, self.vars[name], width=width).grid(row=1, column=col * 2 + 1, sticky="w")
+        ctk.CTkLabel(
+            mem,
+            text="0 means automatic. If you run out of video memory, try 3000 for texture streaming: far textures thin out first.\n"
+                 "'Video memory' is only needed if your card is not detected; it drives the estimate on the Play page.",
+            font=T.font(11), text_color=T.SUBTLE, anchor="w", justify="left", wraplength=700,
+        ).grid(row=2, column=0, columnspan=6, sticky="w", padx=PAD, pady=(8, 16))
+
+        measure = card(page)
+        measure.grid(row=2, column=0, sticky="ew", pady=(0, 12))
+        heading(measure, "Measuring").grid(row=0, column=0, columnspan=2, sticky="w", padx=PAD, pady=(16, 6))
+        for col, (text, name) in enumerate((("Profile run (write a timing report)", "profile_run"), ("Detailed", "profile_detail"))):
+            ctk.CTkCheckBox(
+                measure, text=text, variable=self.vars[name], fg_color=T.ACCENT, hover_color=T.ACCENT_HOVER,
+                checkmark_color=T.ACCENT_FG, border_color=T.BORDER_STRONG, text_color=T.FG, font=T.font(13),
+            ).grid(row=1, column=col, sticky="w", padx=PAD, pady=4)
+        row = ctk.CTkFrame(measure, fg_color="transparent")
+        row.grid(row=2, column=0, columnspan=2, sticky="w", padx=PAD, pady=(2, 16))
+        ctk.CTkLabel(row, text="The report is profile-log.txt in the data folder.", font=T.font(11), text_color=T.SUBTLE).pack(side="left")
+        quiet_button(row, "Open data folder", self._open_data, width=130, height=28).pack(side="left", padx=12)
+
+        extra = card(page)
+        extra.grid(row=3, column=0, sticky="ew", pady=(0, 12))
+        extra.grid_columnconfigure(0, weight=1)
+        heading(extra, "Extra").grid(row=0, column=0, sticky="w", padx=PAD, pady=(16, 6))
+        ctk.CTkLabel(extra, text="Environment variables, one KEY=VALUE per line", font=T.font(12), text_color=T.MUTED, anchor="w").grid(row=1, column=0, sticky="w", padx=PAD)
+        self.extra_env_box = ctk.CTkTextbox(
+            extra, height=90, fg_color=T.SURFACE, border_width=1, border_color=T.BORDER_STRONG,
+            text_color=T.FG, font=T.font(13), corner_radius=9,
+        )
+        self.extra_env_box.grid(row=2, column=0, sticky="ew", padx=PAD, pady=(4, 8))
+        self.extra_env_box.insert("1.0", self.config_.extra_env)
+        ctk.CTkLabel(extra, text="Game arguments", font=T.font(12), text_color=T.MUTED, anchor="w").grid(row=3, column=0, sticky="w", padx=PAD)
+        entry(extra, self.vars["extra_args"]).grid(row=4, column=0, sticky="ew", padx=PAD, pady=(4, 16))
+
+    def _pick_into(self, var: tk.Variable) -> None:
+        chosen = filedialog.askdirectory()
+        if chosen:
+            var.set(chosen)
+
+    def _open_data(self) -> None:
+        folder = cfg.Config(data_dir=str(self.vars["data_dir"].get())).effective_data_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            os.startfile(folder)  # type: ignore[attr-defined]
+        except (AttributeError, OSError):
+            self.status.configure(text=f"Data folder: {folder}")
+
+    # ---- log page ------------------------------------------------------
+
+    def _build_log(self, page) -> None:
+        page.grid_rowconfigure(1, weight=1)
+        bar = ctk.CTkFrame(page, fg_color="transparent")
+        bar.grid(row=0, column=0, sticky="w", pady=(0, 10))
+        quiet_button(bar, "Clear", self._clear_log, width=80).pack(side="left")
+        quiet_button(bar, "Copy all", self._copy_log, width=90).pack(side="left", padx=8)
+        self.log = ctk.CTkTextbox(
+            page, height=520, state="disabled", wrap="none", fg_color=T.ELEV, border_width=1, border_color=T.BORDER,
+            text_color=T.MUTED, font=ctk.CTkFont(family="Consolas" if os.name == "nt" else "Courier", size=12), corner_radius=12,
+        )
+        self.log.grid(row=1, column=0, sticky="nsew")
+        self.log._textbox.tag_config("note", foreground=T.ACCENT)
+        self.log._textbox.tag_config("bad", foreground=T.DANGER)
+        self.log._textbox.tag_config("warn", foreground=T.WARN)
+
+    def _write(self, text: str, tag: str | None = None) -> None:
+        if tag is None:
+            low = text.lower()
+            tag = "bad" if ("error" in low or "panic" in low or "failed" in low) else "warn" if "warn" in low else None
         self.log.configure(state="normal")
-        self.log.insert("end", text + "\n")
+        self.log._textbox.insert("end", text + "\n", tag or ())
         self.log.see("end")
         self.log.configure(state="disabled")
 
@@ -288,10 +796,40 @@ class App(ctk.CTk):
         self.log.delete("1.0", "end")
         self.log.configure(state="disabled")
 
+    def _copy_log(self) -> None:
+        self.clipboard_clear()
+        self.clipboard_append(self.log.get("1.0", "end"))
+        self.status.configure(text="Log copied.")
+
+    # ---- checks --------------------------------------------------------
+
+    def _soon_refresh_checks(self) -> None:
+        if self._refresh_job is not None:
+            self.after_cancel(self._refresh_job)
+        self._refresh_job = self.after(400, self._refresh_checks)
+
+    def _refresh_checks(self) -> None:
+        self._refresh_job = None
+        probe = cfg.Config(game_dir=str(self.vars["game_dir"].get()), engine_dir=str(self.vars["engine_dir"].get()))
+        shown = check_status(probe)
+        for chip, check in zip(self.chip_labels, shown):
+            chip.configure(
+                text=("\u2714 " if check.ok else "\u2718 ") + check.name,
+                text_color=T.OK if check.ok else T.WARN,
+            )
+        failing = next((c for c in shown if not c.ok), None)
+        self.check_hint.configure(text=failing.text if failing else "Everything is ready.", text_color=T.MUTED)
+
+    # ---- actions -------------------------------------------------------
+
     def _busy(self, busy: bool) -> None:
         state = "disabled" if busy else "normal"
         for b in (self.play_btn, self.prep_btn, self.install_btn, self.install_btn2, self.nv_btn):
             b.configure(state=state)
+        if busy:
+            self.pill.configure(text="\u25cf  Running", text_color=T.ACCENT)
+        else:
+            self.pill.configure(text="\u25cf  Ready", text_color=T.OK)
 
     def _run(self, build) -> None:
         if self.runner.running:
@@ -305,16 +843,16 @@ class App(ctk.CTk):
                     self.vars[name].set(getattr(config, name))
             cfg.save(config)
             for note in notes:
-                self._write(note)
+                self._write(note, "note")
             command: Command = build(config)
         except LaunchError as e:
             self._after_exit = None
             self.status.configure(text=str(e))
             messagebox.showerror(APP_NAME, str(e))
             return
-        self._write(f"> {command.display()}")
+        self._write(f"> {command.display()}", "note")
         for note in command.notes:
-            self._write(f"  {note}")
+            self._write(f"  {note}", "note")
         try:
             self.runner.start(command)
         except OSError as e:
@@ -322,11 +860,10 @@ class App(ctk.CTk):
             self.status.configure(text=f"Could not start: {e}")
             return
         self._busy(True)
-        self.status.configure(text=f"{command.title} is running. Output is on the Log tab.")
+        self.status.configure(text=f"{command.title} is running. Output is on the Log page.")
 
     def _play(self) -> None:
-        if self.option_vars:
-            self._save_settings(quiet=True)
+        self._save_settings(quiet=True)
         self._after_exit = self._play_done
         self._run(lambda c: play_command(c, self.options))
 
@@ -361,44 +898,8 @@ class App(ctk.CTk):
     def _install_runtimes(self) -> None:
         self._run(lambda c: runtimes.install_command(c.engine_dir))
 
-    def _refresh_runtimes(self) -> None:
-        engine = self.vars["engine_dir"].get() if "engine_dir" in self.vars else self.config_.engine_dir
-        self.runtime_box.configure(state="normal")
-        self.runtime_box.delete("1.0", "end")
-        for rt, ok in runtimes.status(engine):
-            tag = "optional" if rt.optional else ""
-            self.runtime_box.insert("end", f"{'[installed]' if ok else '[missing]  '}  {rt.name}  {tag}\n")
-        self.runtime_box.configure(state="disabled")
-
-    def _ini_path(self):
-        data = self.vars["data_dir"].get() if "data_dir" in self.vars else self.config_.data_dir
-        c = cfg.Config(data_dir=data)
-        return settings_ini_path(c.effective_data_dir())
-
-    def _load_settings(self, quiet: bool = False) -> None:
-        path = self._ini_path()
-        try:
-            values = settings_ini.read_values(path, self.options)
-        except OSError as e:
-            if not quiet:
-                messagebox.showerror(APP_NAME, str(e))
-            return
-        for key, v in values.items():
-            if key in self.option_vars:
-                self.option_vars[key].set(v)
-
-    def _save_settings(self, quiet: bool = False) -> None:
-        path = self._ini_path()
-        try:
-            ini = settings_ini.IniFile.load(path)
-            changed = settings_ini.apply_values(ini, self.options, {k: v.get() for k, v in self.option_vars.items()})
-            if changed or not path.exists():
-                ini.save(path)
-        except (OSError, ValueError) as e:
-            messagebox.showerror(APP_NAME, str(e))
-            return
-        if not quiet:
-            self.status.configure(text=f"Saved {len(changed)} change(s) to {path}")
+    def _detect_card(self) -> None:
+        self.lines.put(("hardware", hardware.detect()))
 
     def _drain(self) -> None:
         try:
@@ -406,8 +907,12 @@ class App(ctk.CTk):
                 kind, payload = self.lines.get_nowait()
                 if kind == "line":
                     self._write(str(payload))
+                elif kind == "hardware":
+                    self.hardware = payload  # type: ignore[assignment]
+                    self.hardware_state = "found" if payload else "missing"
+                    self._refresh_graphics()
                 else:
-                    self._write(f"[exited with code {payload}]")
+                    self._write(f"[exited with code {payload}]", "note")
                     self.status.configure(text=f"Finished with code {payload}.")
                     self._busy(False)
                     self._refresh_runtimes()
@@ -415,7 +920,6 @@ class App(ctk.CTk):
                     done, self._after_exit = self._after_exit, None
                     if done is not None:
                         done(int(payload))
-
         except queue.Empty:
             pass
         self.after(100, self._drain)

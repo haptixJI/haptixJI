@@ -35,6 +35,8 @@ class Config:
     stream_budget_mb: int = 0         # 0 means leave it to the engine
     card_budget_mb: int = 0
 
+    vram_gb: int = 0                  # 0 means detect the graphics card
+
     # Measuring: write the engine's timing report to a file you can send back.
     profile_run: bool = False
     profile_detail: bool = False      # also the per-reason wait breakdown (bigger file)

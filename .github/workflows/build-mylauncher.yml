@@ -31,9 +31,11 @@ jobs:
         run: |
           pip install -r requirements.txt pyinstaller pytest
           python -m pytest -q tests
-          pyinstaller --noconsole --onefile --name MyLauncher `
+          pyinstaller --noconsole --onefile --name haptixJI `
+            --icon mylauncher/assets/haptixJI.ico `
             --collect-all customtkinter `
             --add-data "mylauncher/schema.json;mylauncher" `
+            --add-data "mylauncher/assets;mylauncher/assets" `
             run_launcher.py
           python -c "import mylauncher; print('LAUNCHER_VERSION=' + mylauncher.__version__)" >> $env:GITHUB_ENV
 
@@ -60,10 +62,10 @@ jobs:
           Copy-Item "$($exe.DirectoryName)\*" stage -Recurse
           # The original launcher is replaced by this one.
           Remove-Item stage/vodka-launcher.exe -ErrorAction SilentlyContinue
-          Copy-Item mylauncher/dist/MyLauncher.exe stage/
+          Copy-Item mylauncher/dist/haptixJI.exe stage/
           Copy-Item LICENSE stage/LICENSE-GPL-3.0.txt
           @"
-          My Launcher $env:LAUNCHER_VERSION
+          haptixJI (My Launcher 3.0) $env:LAUNCHER_VERSION
           Engine: VODKA $env:ENGINE_TAG (https://github.com/skuza-oss/vodka), GPL-3.0-or-later.
           Source for the engine and for this launcher: https://github.com/${{ github.repository }}
           The engine is the work of the VODKA authors. See NOTICE.md in the source.
@@ -94,5 +96,5 @@ jobs:
           $tag = "launcher-$env:LAUNCHER_VERSION-build${{ github.run_number }}"
           gh release create $tag out/MyLauncher-Setup.exe out/MyLauncher-win64.zip out/SHA256SUMS.txt `
             --repo ${{ github.repository }} --target ${{ github.sha }} `
-            --title "My Launcher $env:LAUNCHER_VERSION (build ${{ github.run_number }}, VODKA $env:ENGINE_TAG)" `
-            --notes "Download MyLauncher-Setup.exe and run it. It installs the launcher together with the VODKA engine $env:ENGINE_TAG. You still need your own game files. Compare hashes with SHA256SUMS.txt."
+            --title "My Launcher 3.0 (build ${{ github.run_number }}, VODKA $env:ENGINE_TAG)" `
+            --notes "Download MyLauncher-Setup.exe and run it. It installs haptixJI, the launcher, together with the VODKA engine $env:ENGINE_TAG. You still need your own game files. Compare hashes with SHA256SUMS.txt."

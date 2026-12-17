@@ -229,5 +229,74 @@ def test_status_checks(tmp_path):
     from mylauncher import status
     c = make_install(tmp_path)
     shown = status.checks(c)
+    assert [c.name for c in shown] == ['Game', 'Engine', 'Runtimes']
     assert shown[0].ok and shown[1].ok and not shown[2].ok
     assert not status.checks(cfg.Config())[0].ok
+
+
+# ---- graphics and hardware -------------------------------------------------
+
+from mylauncher import graphics, hardware  # noqa: E402
+
+
+def test_render_dimensions_match_the_original_launcher():
+    # 1440p output at Ultra Quality renders at about 1100p.
+    assert graphics.render_dimensions("series-s", "2560x1440", "ultra quality", "dlss", True) == "1968\u00d71104"
+    assert graphics.render_dimensions("series-s", "default", "quality", "default", True) == "1280\u00d7720"
+    assert graphics.render_dimensions("series-x", "default", "native", "dlss", True) == "3840\u00d72160"
+    assert graphics.render_dimensions("series-s", "default", "quality", "off", True) == ""
+
+
+def test_labels():
+    assert graphics.label("2560x1440") == "2560\u00d71440"
+    assert graphics.label("2x") == "2\u00d7"
+    assert graphics.label("dlss") == "DLSS"
+    assert graphics.label("xess") == "XeSS"
+    assert graphics.label("ultra quality") == "Ultra quality"
+
+
+def test_default_output():
+    assert graphics.output_size("series-s", "default") == "1920x1080"
+    assert graphics.output_size("series-x", "default") == "3840x2160"
+    assert graphics.output_size("series-x", "2560x1440") == "2560x1440"
+
+
+def test_fit_estimate_and_trim():
+    card = graphics.Hardware("RTX 3080", 10.0)
+    values = {"upscaler": "dlss", "upscaler_mode": "ultra quality", "frame_generation": "4x"}
+    fit = graphics.evaluate(card, "series-s", "2560x1440", values)
+    assert fit.verdict == "fits"
+    assert fit.budget_gb == 8.8
+    assert fit.estimated_gb == pytest.approx(6.95)
+    # Series X at 4K with everything on is over budget and trims neural rendering first.
+    heavy = dict(values, ray_reconstruction="on", neural_rendering="on")
+    over = graphics.evaluate(card, "series-x", "3840x2160", heavy)
+    assert over.verdict == "over"
+    assert over.trims and over.trims[0] == ("neural_rendering", "off")
+    # No card, no budget, nothing to warn about.
+    assert graphics.evaluate(None, "series-x", "3840x2160", heavy).verdict == "fits"
+
+
+def test_presets_match_and_differ():
+    options = graphics.presets(True)
+    assert [p.id for p in options] == ["performance", "balanced", "quality"]
+    balanced = options[1]
+    assert graphics.matching_preset(options, balanced.console, True, dict(balanced.settings)) == "balanced"
+    changed = dict(balanced.settings, frame_generation="4x")
+    assert graphics.matching_preset(options, balanced.console, True, changed) is None
+
+
+def test_every_preset_value_is_a_real_choice():
+    by = schema.by_key(OPTIONS)
+    for preset in graphics.presets(True) + graphics.presets(False):
+        for key, value in preset.settings.items():
+            assert by[key].accepts(value), (preset.id, key, value)
+
+
+def test_parse_nvidia_smi():
+    hw = hardware.parse("NVIDIA GeForce RTX 3080, 10240\n")
+    assert hw.name == "NVIDIA GeForce RTX 3080"
+    assert hw.vram_gb == 10.0 and hw.arch == "ampere"
+    assert hardware.parse("NVIDIA GeForce RTX 4070 Ti, 12282") .arch == "ada"
+    assert hardware.parse("garbage") is None
+    assert hardware.manual(0) is None and hardware.manual(8).vram_gb == 8.0

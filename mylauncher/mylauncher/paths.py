@@ -57,3 +57,10 @@ def bundled_engine_dir() -> Path | None:
         return None
     here = Path(sys.executable).resolve().parent
     return here if (here / ENGINE_EXE).is_file() else None
+
+
+def asset(name: str) -> Path:
+    """A file shipped with the launcher (an icon, say)."""
+    bundled = getattr(sys, "_MEIPASS", None)  # set inside a PyInstaller exe
+    base = Path(bundled) / "mylauncher" if bundled else Path(__file__).parent
+    return base / "assets" / name

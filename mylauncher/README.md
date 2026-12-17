@@ -1,27 +1,23 @@
+# My Launcher 3.0 (the program is called haptixJI)
+
+A Windows launcher for the VODKA engine in this repository. It is written from scratch in Python (customtkinter) and does not reuse the original Tauri launcher's code. The look follows VODKA's dark "ember" theme.
+
 ## Install (Windows)
 
-Open the repository's **Releases** page, download `MyLauncher-Setup.exe` and run it. It installs the launcher together with the VODKA engine into `%LOCALAPPDATA%\Programs\MyLauncher`, adds Start menu and desktop shortcuts, and can be removed from Windows Settings. Windows may warn that the program is unsigned: choose *More info*, then *Run anyway*. A portable `MyLauncher-win64.zip` and `SHA256SUMS.txt` are on the same page.
+Open the repository's **Releases** page, download `MyLauncher-Setup.exe` and run it. It installs **haptixJI** (the launcher) together with the VODKA engine into `%LOCALAPPDATA%\Programs\haptixJI`, adds Start menu and desktop shortcuts, and can be removed from Windows Settings. An older "My Launcher" install is moved across. Windows may warn that the program is unsigned: choose *More info*, then *Run anyway*. A portable `MyLauncher-win64.zip` and `SHA256SUMS.txt` are on the same page.
 
-You still need your own game files; pick the game folder on the Play tab.
+You still need your own game files; pick the game folder on the Play page.
 
-# My Launcher
+## What it does
 
-A small Windows launcher for the VODKA engine in this repository. It is written from scratch in Python (customtkinter) and does not reuse the original Tauri launcher's code.
+- **Play:** graphics in one place: preset, console profile, resolution list, upscaler and mode (with the render size shown), frame generation, FPS cap, and an estimate of video memory use with a "Trim to fit" button. First-time setup buttons: NVIDIA driver profile, runtimes, shader preparation.
+- **Settings:** all picture options in `settings.ini` (comments and unknown keys are kept), with search.
+- **Runtimes:** which libraries (DLSS, Streamline, FSR, XeSS...) are installed.
+- **Advanced:** engine, data and cache folders, memory limits, profile run, extra environment variables.
+- **Log:** the engine's output, with warnings and errors coloured.
 
-It can: pick the game and engine folders, start the game with a console preset and resolution, run shader preparation (fast / balanced / full), edit the 41 picture options in `settings.ini` (keeping comments and unknown keys), show which runtimes (DLSS, Streamline, FSR, XeSS...) are installed and download them with the engine's own script, and show the engine's output.
+The core logic (building commands, reading and writing the settings file, the memory estimate) has no UI dependency and is covered by tests in `tests/`.
 
 ## Run from source
-```
-pip install -r requirements.txt
-python run_launcher.py
-```
-## Get the .exe
-Push to GitHub; the **Build launcher** workflow (Actions tab) runs the tests and uploads `MyLauncher-windows`.
 
-## Test
-`python -m pytest tests` (the core logic has no UI dependency).
-
-## Make it yours
-The name lives in `mylauncher/branding.py`.
-
-Not yet tested on a real Windows + NVIDIA machine. The engine itself is GPL-3.0-or-later (see the repository `LICENSE` and `NOTICE.md`); no separate license has been chosen for this launcher folder yet.
+`pip install -r requirements.txt` then `python run_launcher.py`. Tests: `pytest tests`.
