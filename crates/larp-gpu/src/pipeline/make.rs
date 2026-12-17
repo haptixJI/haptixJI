@@ -3207,13 +3207,17 @@ pub(crate) fn left_out_on_amd(hash: &str) -> bool {
 }
 
 /// The most pipeline workers a PC's physical memory lets compile concurrently
-/// (~400–600 MB driver working set each; 32 GiB capped at 8 so PCs with
+/// (~400–600 MB driver working set each; 32 GiB capped at 10 so PCs with
 /// background apps open do not exhaust physical RAM and thrash the pagefile, #239).
 fn memory_cap(ram_gib: Option<u64>) -> usize {
     match ram_gib {
         Some(gb) if gb <= 16 => 4,
         Some(gb) if gb <= 24 => 6,
-        Some(gb) if gb <= 32 => 8,
+        // Ten, not eight: a 32 GiB PC with 20 GiB free at the start made its
+        // 107,000 pipelines in ten minutes on eight workers. The free-memory
+        // fit at the start ([`fit_to_free_ram`]) still cuts the count on a PC
+        // that is short of memory.
+        Some(gb) if gb <= 32 => 10,
         Some(gb) if gb <= 64 => 16,
         Some(_) => 24,
         None => 8,
@@ -4708,7 +4712,7 @@ mod tests {
             worker_plan(12, Some(31), asked, None, Some(5 * GIB), in_world, recover)
         };
         assert_eq!(plan(None, None, false), WorkerPlan { steady: 3, initial: 3, spawn: 3 });
-        assert_eq!(plan(None, None, true), WorkerPlan { steady: 3, initial: 3, spawn: 8 });
+        assert_eq!(plan(None, None, true), WorkerPlan { steady: 3, initial: 3, spawn: 10 });
         for n in [1, 4, 12] {
             assert_eq!(plan(Some(n), None, true), WorkerPlan { steady: n, initial: n, spawn: n });
         }
@@ -4918,9 +4922,9 @@ mod tests {
         // 16 GB PCs cap at 4 workers even on high-core CPUs.
         assert_eq!(default_workers_for(16, Some(15)), 4);
         assert_eq!(hold_workers_for(16, Some(15)), 4);
-        // 32 GB, 12-thread PC: capped at 8 workers (both steady and hold) to avoid RAM exhaustion (#239).
-        assert_eq!(default_workers_for(12, Some(31)), 8);
-        assert_eq!(hold_workers_for(12, Some(31)), 8);
+        // 32 GB, 12-thread PC: nine steady, ten while held; the free-RAM fit guards RAM exhaustion (#239).
+        assert_eq!(default_workers_for(12, Some(31)), 9);
+        assert_eq!(hold_workers_for(12, Some(31)), 10);
         // 64 GB, 16-thread PC: 12 steady, 16 during startup menu hold.
         assert_eq!(default_workers_for(16, Some(63)), 12);
         assert_eq!(hold_workers_for(16, Some(63)), 16);
