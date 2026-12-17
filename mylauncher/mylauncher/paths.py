@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
-from .branding import APP_ID
+from .branding import APP_ID, ENGINE_EXE
 
 # The game's executable, inside the game folder.
 GAME_EXE = "game_scarlett_master.exe"
@@ -47,3 +48,12 @@ def default_cache_dir() -> Path:
 def settings_ini_path(data_dir: str | os.PathLike[str]) -> Path:
     """The engine's settings file for the title, inside its data folder."""
     return Path(data_dir) / TITLE_DIR / "settings.ini"
+
+
+def bundled_engine_dir() -> Path | None:
+    """The folder the launcher program itself sits in, if the engine is beside
+    it. That is how the installer lays things out, so nothing needs choosing."""
+    if not getattr(sys, "frozen", False):
+        return None
+    here = Path(sys.executable).resolve().parent
+    return here if (here / ENGINE_EXE).is_file() else None

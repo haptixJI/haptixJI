@@ -1,3 +1,9 @@
+## Install (Windows)
+
+Open the repository's **Releases** page, download `MyLauncher-Setup.exe` and run it. It installs the launcher together with the VODKA engine into `%LOCALAPPDATA%\Programs\MyLauncher`, adds Start menu and desktop shortcuts, and can be removed from Windows Settings. Windows may warn that the program is unsigned: choose *More info*, then *Run anyway*. A portable `MyLauncher-win64.zip` and `SHA256SUMS.txt` are on the same page.
+
+You still need your own game files; pick the game folder on the Play tab.
+
 # My Launcher
 
 A small Windows launcher for the VODKA engine in this repository. It is written from scratch in Python (customtkinter) and does not reuse the original Tauri launcher's code.

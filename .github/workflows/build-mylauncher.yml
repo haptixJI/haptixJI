@@ -4,26 +4,92 @@ on:
   push:
     paths: ["mylauncher/**", ".github/workflows/build-mylauncher.yml"]
   workflow_dispatch:
+    inputs:
+      vodka_tag:
+        description: "Engine release to bundle (leave empty for the latest)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: windows-latest
-    defaults:
-      run:
-        working-directory: mylauncher
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install -r requirements.txt pyinstaller pytest
-      - run: python -m pytest -q tests
-      - run: >
-          pyinstaller --noconsole --onefile --name MyLauncher
-          --collect-all customtkinter
-          --add-data "mylauncher/schema.json;mylauncher"
-          run_launcher.py
+
+      - name: Test and build the launcher program
+        shell: pwsh
+        working-directory: mylauncher
+        run: |
+          pip install -r requirements.txt pyinstaller pytest
+          python -m pytest -q tests
+          pyinstaller --noconsole --onefile --name MyLauncher `
+            --collect-all customtkinter `
+            --add-data "mylauncher/schema.json;mylauncher" `
+            run_launcher.py
+          python -c "import mylauncher; print('LAUNCHER_VERSION=' + mylauncher.__version__)" >> $env:GITHUB_ENV
+
+      - name: Download the engine release and check its hash
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.vodka_tag }}"
+          if (-not $tag) { $tag = (gh release view --repo skuza-oss/vodka --json tagName -q .tagName) }
+          "ENGINE_TAG=$tag" >> $env:GITHUB_ENV
+          gh release download $tag --repo skuza-oss/vodka --pattern "vodka-win64.zip" --pattern "SHA256SUMS.txt" --dir engine-dl --clobber
+          $line = Get-Content engine-dl/SHA256SUMS.txt | Where-Object { $_ -match "vodka-win64\.zip" } | Select-Object -First 1
+          if (-not $line) { throw "vodka-win64.zip is not listed in SHA256SUMS.txt" }
+          $want = ($line -split "\s+")[0].ToLower()
+          $got = (Get-FileHash engine-dl/vodka-win64.zip -Algorithm SHA256).Hash.ToLower()
+          if ($want -ne $got) { throw "Hash mismatch for vodka-win64.zip: expected $want, got $got" }
+          Expand-Archive engine-dl/vodka-win64.zip -DestinationPath engine-x
+          $exe = Get-ChildItem engine-x -Recurse -Filter vodka.exe | Select-Object -First 1
+          if (-not $exe) { throw "vodka.exe not found in the engine archive" }
+          Write-Host "Engine $tag, root $($exe.DirectoryName)"
+          New-Item -ItemType Directory stage | Out-Null
+          Copy-Item "$($exe.DirectoryName)\*" stage -Recurse
+          # The original launcher is replaced by this one.
+          Remove-Item stage/vodka-launcher.exe -ErrorAction SilentlyContinue
+          Copy-Item mylauncher/dist/MyLauncher.exe stage/
+          Copy-Item LICENSE stage/LICENSE-GPL-3.0.txt
+          @"
+          My Launcher $env:LAUNCHER_VERSION
+          Engine: VODKA $env:ENGINE_TAG (https://github.com/skuza-oss/vodka), GPL-3.0-or-later.
+          Source for the engine and for this launcher: https://github.com/${{ github.repository }}
+          The engine is the work of the VODKA authors. See NOTICE.md in the source.
+          "@ | Set-Content stage/ABOUT.txt
+
+      - name: Build the installer and the zip
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          New-Item -ItemType Directory out | Out-Null
+          $stage = (Resolve-Path stage).Path
+          $outfile = Join-Path (Resolve-Path out).Path "MyLauncher-Setup.exe"
+          & "C:\Program Files (x86)\NSIS\makensis.exe" /V2 "/DVERSION=$env:LAUNCHER_VERSION" "/DSTAGE=$stage" "/DOUTFILE=$outfile" mylauncher/installer/MyLauncher.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
+          Compress-Archive -Path "$stage\*" -DestinationPath out/MyLauncher-win64.zip
+          Get-ChildItem out -File | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content out/SHA256SUMS.txt
+          Get-Content out/SHA256SUMS.txt
+
       - uses: actions/upload-artifact@v4
         with:
           name: MyLauncher-windows
-          path: mylauncher/dist/MyLauncher.exe
+          path: out/*
+
+      - name: Publish a release
+        if: github.event_name == 'workflow_dispatch'
+        shell: pwsh
+        run: |
+          $tag = "launcher-$env:LAUNCHER_VERSION-build${{ github.run_number }}"
+          gh release create $tag out/MyLauncher-Setup.exe out/MyLauncher-win64.zip out/SHA256SUMS.txt `
+            --repo ${{ github.repository }} --target ${{ github.sha }} `
+            --title "My Launcher $env:LAUNCHER_VERSION (build ${{ github.run_number }}, VODKA $env:ENGINE_TAG)" `
+            --notes "Download MyLauncher-Setup.exe and run it. It installs the launcher together with the VODKA engine $env:ENGINE_TAG. You still need your own game files. Compare hashes with SHA256SUMS.txt."

@@ -82,9 +82,15 @@ def from_dict(data: object) -> Config:
 def load(path: Path | None = None) -> Config:
     target = path or config_path()
     try:
-        return from_dict(json.loads(target.read_text(encoding="utf-8")))
+        config = from_dict(json.loads(target.read_text(encoding="utf-8")))
     except (OSError, ValueError):
-        return Config()
+        config = Config()
+    # An installed copy finds its own engine; a folder the user chose stays.
+    if not config.engine_dir.strip():
+        bundled = paths.bundled_engine_dir()
+        if bundled is not None:
+            config.engine_dir = str(bundled)
+    return config
 
 
 def save(config: Config, path: Path | None = None) -> None:

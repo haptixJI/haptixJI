@@ -173,3 +173,22 @@ def test_nvprofile_commands(tmp_path):
     with pytest.raises(launch.LaunchError):
         launch.nvprofile_command(c)
     assert set(launch.NVPROFILE_MEANINGS) == {0, 1, 2, 3}
+
+
+def test_installed_copy_finds_its_engine(tmp_path, monkeypatch):
+    from mylauncher import paths
+    (tmp_path / "vodka.exe").write_text("x")
+    monkeypatch.setattr("sys.frozen", True, raising=False)
+    monkeypatch.setattr("sys.executable", str(tmp_path / "MyLauncher.exe"))
+    assert paths.bundled_engine_dir() == tmp_path.resolve()
+    assert cfg.load(tmp_path / "none.json").engine_dir == str(tmp_path.resolve())
+    # A saved choice wins.
+    saved = tmp_path / "c.json"
+    saved.write_text('{"engine_dir": "D:/mine"}')
+    assert cfg.load(saved).engine_dir == "D:/mine"
+
+
+def test_not_installed_has_no_bundled_engine(tmp_path, monkeypatch):
+    from mylauncher import paths
+    monkeypatch.setattr("sys.frozen", False, raising=False)
+    assert paths.bundled_engine_dir() is None
