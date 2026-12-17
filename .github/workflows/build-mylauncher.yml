@@ -99,7 +99,11 @@ jobs:
         shell: pwsh
         run: |
           $tag = "launcher-$env:LAUNCHER_VERSION-build${{ github.run_number }}"
-          gh release create $tag out/MyLauncher-Setup.exe out/MyLauncher-win64.zip out/SHA256SUMS.txt `
+          # Builds from any branch but main are test builds: marked pre-release so the launcher's
+          # "Update available" button never offers them to anyone.
+          $extra = @()
+          if ("${{ github.ref_name }}" -ne "main") { $extra += "--prerelease" }
+          gh release create $tag @extra out/MyLauncher-Setup.exe out/MyLauncher-win64.zip out/SHA256SUMS.txt `
             --repo ${{ github.repository }} --target ${{ github.sha }} `
             --title "My Launcher 3.0 (build ${{ github.run_number }}, VODKA $env:ENGINE_TAG)" `
             --notes "Download MyLauncher-Setup.exe and run it. It installs haptixJI, the launcher, together with the VODKA engine $env:ENGINE_TAG. You still need your own game files. Compare hashes with SHA256SUMS.txt."
