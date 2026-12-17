@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from . import __version__, config as cfg, gpupref, graphics, hardware, runtimes, schema, settings_ini
+from . import __version__, config as cfg, gpupref, graphics, hardware, runtimes, schema, settings_ini, updates
 from . import theme as T
 from .branding import APP_NAME, RELEASE_NAME
 from .launch import (
@@ -113,6 +113,9 @@ class App(ctk.CTk):
         self.after(100, self._drain)
         self.after(200, self._load_settings, True)
         threading.Thread(target=self._detect_card, daemon=True).start()
+        self.update_info: updates.Release | None = None
+        if self.config_.check_updates and updates.current_build() is not None:
+            self.after(1500, self._check_updates)
 
     # ---- variables -----------------------------------------------------
 
@@ -217,7 +220,16 @@ class App(ctk.CTk):
         foot = ctk.CTkFrame(rail, fg_color="transparent")
         foot.grid(row=11, column=0, sticky="sw", padx=22, pady=20)
         ctk.CTkLabel(foot, text=RELEASE_NAME, font=T.font(12, True), text_color=T.MUTED, anchor="w").pack(anchor="w")
-        ctk.CTkLabel(foot, text=f"v{__version__} \u00b7 engine VODKA", font=T.font(11), text_color=T.SUBTLE, anchor="w").pack(anchor="w")
+        build = updates.current_build()
+        ctk.CTkLabel(
+            foot, text=f"v{__version__}" + (f" build {build}" if build else "") + " \u00b7 engine VODKA",
+            font=T.font(11), text_color=T.SUBTLE, anchor="w",
+        ).pack(anchor="w")
+        ctk.CTkButton(
+            foot, text="Check for updates", height=22, width=0, corner_radius=6, font=T.font(11),
+            fg_color="transparent", hover_color=T.HOVER, text_color=T.MUTED, anchor="w",
+            command=lambda: self._check_updates(True),
+        ).pack(anchor="w", pady=(6, 0), ipadx=0)
 
     def _build_topbar(self) -> None:
         bar = ctk.CTkFrame(self, fg_color="transparent", height=76)
@@ -233,7 +245,13 @@ class App(ctk.CTk):
             bar, text="\u25cf  Ready", font=T.font(12, True), text_color=T.OK, fg_color=T.SURFACE,
             corner_radius=14, height=28, padx=14,
         )
-        self.pill.grid(row=0, column=1, sticky="e")
+        self.pill.grid(row=0, column=2, sticky="e")
+        self.update_btn = ctk.CTkButton(
+            bar, text="Update available", height=28, corner_radius=14, font=T.font(12, True),
+            fg_color=T.ACCENT, hover_color=T.ACCENT_HOVER, text_color=T.ACCENT_FG, command=self._update_clicked,
+        )
+        self.update_btn.grid(row=0, column=1, sticky="e", padx=(0, 10))
+        self.update_btn.grid_remove()
 
     def _build_actionbar(self) -> None:
         wrap = ctk.CTkFrame(self, fg_color=T.ELEV, corner_radius=0)
@@ -828,6 +846,20 @@ class App(ctk.CTk):
         ctk.CTkLabel(extra, text="Game arguments", font=T.font(12), text_color=T.MUTED, anchor="w").grid(row=3, column=0, sticky="w", padx=PAD)
         entry(extra, self.vars["extra_args"]).grid(row=4, column=0, sticky="ew", padx=PAD, pady=(4, 16))
 
+        upd = card(page)
+        upd.grid(row=6, column=0, sticky="ew", pady=(0, 12))
+        heading(upd, "Updates").grid(row=0, column=0, columnspan=2, sticky="w", padx=PAD, pady=(16, 6))
+        ctk.CTkCheckBox(
+            upd, text="Look for a newer launcher when it opens", variable=self.vars["check_updates"],
+            fg_color=T.ACCENT, hover_color=T.ACCENT_HOVER, checkmark_color=T.ACCENT_FG,
+            border_color=T.BORDER_STRONG, text_color=T.FG, font=T.font(13),
+        ).grid(row=1, column=0, sticky="w", padx=PAD, pady=(0, 8))
+        quiet_button(upd, "Check now", lambda: self._check_updates(True), width=110, height=28).grid(row=1, column=1, padx=12, pady=(0, 8))
+        ctk.CTkLabel(
+            upd, text="Updating keeps your settings, saved pipelines and game files. Nothing is installed without asking.",
+            font=T.font(11), text_color=T.SUBTLE, anchor="w",
+        ).grid(row=2, column=0, columnspan=2, sticky="w", padx=PAD, pady=(0, 16))
+
     def _suggest_stream(self) -> None:
         value = graphics.suggest_stream_budget(self._current_hw())
         if value:
@@ -1014,6 +1046,85 @@ class App(ctk.CTk):
     def _install_runtimes(self) -> None:
         self._run(lambda c: runtimes.install_command(c.engine_dir))
 
+    # ---- updates -------------------------------------------------------
+
+    def _check_updates(self, manual: bool = False) -> None:
+        if updates.current_build() is None:
+            if manual:
+                messagebox.showinfo(APP_NAME, "This copy is running from source, so it has no build number to compare.")
+            return
+        if manual:
+            self.status.configure(text="Checking for updates...")
+
+        def work() -> None:
+            try:
+                self.lines.put(("update", (manual, updates.check(), None)))
+            except updates.UpdateError as exc:
+                self.lines.put(("update", (manual, None, str(exc))))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_found(self, manual: bool, release, error) -> None:
+        if error:
+            if manual:
+                self.status.configure(text=error)
+            return
+        if release is None:
+            self.update_info = None
+            self.update_btn.grid_remove()
+            if manual:
+                self.status.configure(text="You have the latest version.")
+            return
+        self.update_info = release
+        self.update_btn.configure(text=f"Update available \u00b7 build {release.build}")
+        self.update_btn.grid()
+        self.status.configure(text=f"A newer launcher is ready (build {release.build}). Press Update available to install it.")
+
+    def _update_clicked(self) -> None:
+        release = self.update_info
+        if release is None:
+            return
+        if self.runner.running:
+            messagebox.showinfo(APP_NAME, "Wait for the running command to finish, then update.")
+            return
+        if not messagebox.askyesno(
+            APP_NAME,
+            f"Build {release.build} is ready.\n\nDownload it and install it now? haptixJI will close and the installer "
+            "will open. Your settings, saved pipelines and game files are kept.",
+        ):
+            return
+        self.update_btn.configure(state="disabled", text="Downloading...")
+
+        def work() -> None:
+            try:
+                path = updates.download(release, lambda f: self.lines.put(("updprog", f)))
+                self.lines.put(("updready", path))
+            except updates.UpdateError as exc:
+                self.lines.put(("upderr", str(exc)))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_ready(self, path) -> None:
+        try:
+            updates.start_installer(path)
+        except Exception as exc:  # noqa: BLE001
+            self._update_failed(f"Could not start the installer ({exc}). It is saved at {path}.")
+            return
+        self._close_for_update()
+
+    def _update_failed(self, message: str) -> None:
+        release = self.update_info
+        self.update_btn.configure(state="normal", text=f"Update available \u00b7 build {release.build}" if release else "Update available")
+        self.status.configure(text=message)
+        messagebox.showerror(APP_NAME, message)
+
+    def _close_for_update(self) -> None:
+        try:
+            cfg.save(self._collect())
+        except LaunchError:
+            pass
+        self.destroy()
+
     def _detect_card(self) -> None:
         self.lines.put(("hardware", hardware.detect()))
 
@@ -1023,6 +1134,14 @@ class App(ctk.CTk):
                 kind, payload = self.lines.get_nowait()
                 if kind == "line":
                     self._write(str(payload))
+                elif kind == "update":
+                    self._update_found(*payload)  # type: ignore[misc]
+                elif kind == "updprog":
+                    self.update_btn.configure(text=f"Downloading {int(float(payload) * 100)}%")
+                elif kind == "updready":
+                    self._update_ready(payload)
+                elif kind == "upderr":
+                    self._update_failed(str(payload))
                 elif kind == "hardware":
                     self.hardware = payload  # type: ignore[assignment]
                     self.hardware_state = "found" if payload else "missing"

@@ -36,6 +36,7 @@ class Config:
     card_budget_mb: int = 0
 
     vram_gb: int = 0                  # 0 means detect the graphics card
+    check_updates: bool = True        # look for a newer launcher when it opens
 
     # Switches that change engine behaviour. All off by default: try one at a
     # time with a profile run and keep what helps.

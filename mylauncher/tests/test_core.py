@@ -336,3 +336,121 @@ def test_gpu_preference_value():
     )
     assert gpupref.is_high("GpuPreference=2;") and not gpupref.is_high("GpuPreference=1;")
     assert not gpupref.is_high("OtherGpuPreference=2;")
+
+
+# ---- updates -----------------------------------------------------------
+
+from mylauncher import updates  # noqa: E402
+
+_BASE = updates.DOWNLOAD_PREFIX
+
+
+def _release(tag, build_assets=True, **extra):
+    assets = (
+        [
+            {"name": updates.SETUP_NAME, "browser_download_url": f"{_BASE}{tag}/{updates.SETUP_NAME}"},
+            {"name": updates.SUMS_NAME, "browser_download_url": f"{_BASE}{tag}/{updates.SUMS_NAME}"},
+        ]
+        if build_assets
+        else []
+    )
+    return {"tag_name": tag, "name": f"My Launcher 3.0 ({tag})", "assets": assets, **extra}
+
+
+def test_tags_are_read_and_ordered():
+    assert updates.parse_tag("launcher-3.0.0-build20") == (3, 0, 0, 20)
+    assert updates.parse_tag("v0.7.7") is None
+    assert updates.parse_tag("launcher-3.0.0-build9") < updates.parse_tag("launcher-3.0.0-build20")
+
+
+def test_newest_skips_drafts_prereleases_and_releases_without_the_installer():
+    listing = [
+        _release("launcher-3.0.0-build22", draft=True),
+        _release("launcher-3.0.0-build21", prerelease=True),
+        _release("launcher-3.0.0-build23", build_assets=False),
+        _release("launcher-3.0.0-build20"),
+        _release("launcher-3.0.0-build19"),
+        _release("some-other-tag"),
+    ]
+    assert updates.newest(listing).build == 20
+
+
+def test_newest_refuses_files_from_other_places():
+    bad = _release("launcher-3.0.0-build30")
+    bad["assets"][0]["browser_download_url"] = "https://example.com/MyLauncher-Setup.exe"
+    assert updates.newest([bad]) is None
+
+
+def test_only_a_higher_build_counts_as_newer():
+    latest = updates.newest([_release("launcher-3.0.0-build20")])
+    assert updates.is_newer(latest, (3, 0, 0, 19))
+    assert not updates.is_newer(latest, (3, 0, 0, 20))
+    assert not updates.is_newer(latest, (3, 0, 0, 21))
+    assert not updates.is_newer(latest, None)  # a copy run from source never asks
+
+
+def test_check_reports_a_newer_release_and_not_an_older_one(monkeypatch):
+    import json
+
+    listing = json.dumps([_release("launcher-3.0.0-build20")]).encode()
+    monkeypatch.setattr(updates, "_get", lambda url, timeout: listing)
+    monkeypatch.setattr(updates, "current_version", lambda: (3, 0, 0, 19))
+    assert updates.check().build == 20
+    monkeypatch.setattr(updates, "current_version", lambda: (3, 0, 0, 20))
+    assert updates.check() is None
+
+
+def test_check_says_so_when_github_cannot_be_reached(monkeypatch):
+    def boom(url, timeout):
+        raise OSError("offline")
+
+    monkeypatch.setattr(updates, "_get", boom)
+    with pytest.raises(updates.UpdateError):
+        updates.check()
+
+
+def test_hash_lines_are_found_by_file_name():
+    good = "a" * 64
+    text = f"{'b' * 64}  other.zip\n{good} *{updates.SETUP_NAME}\n"
+    assert updates.expected_hash(text, updates.SETUP_NAME) == good
+    assert updates.expected_hash("nothing here", updates.SETUP_NAME) is None
+
+
+def test_download_deletes_an_installer_that_does_not_match(monkeypatch, tmp_path):
+    release = updates.newest([_release("launcher-3.0.0-build20")])
+    data = b"installer bytes"
+
+    class Reply:
+        headers = {"Content-Length": str(len(data))}
+
+        def __init__(self):
+            self._left = data
+
+        def read(self, n=-1):
+            out, self._left = self._left, b""
+            return out
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(updates.urllib.request, "urlopen", lambda *a, **k: Reply())
+    import hashlib
+
+    monkeypatch.setattr(updates, "_get", lambda url, timeout: f"{hashlib.sha256(data).hexdigest()}  {updates.SETUP_NAME}".encode())
+    path = updates.download(release, folder=tmp_path)
+    assert path.read_bytes() == data
+
+    monkeypatch.setattr(updates, "_get", lambda url, timeout: f"{'0' * 64}  {updates.SETUP_NAME}".encode())
+    with pytest.raises(updates.UpdateError):
+        updates.download(release, folder=tmp_path)
+    assert not (tmp_path / updates.SETUP_NAME).exists()
+
+
+def test_download_refuses_when_the_release_lists_no_checksum(monkeypatch, tmp_path):
+    release = updates.newest([_release("launcher-3.0.0-build20")])
+    monkeypatch.setattr(updates, "_get", lambda url, timeout: b"")
+    with pytest.raises(updates.UpdateError):
+        updates.download(release, folder=tmp_path)

@@ -24,3 +24,6 @@ The core logic (building commands, reading and writing the settings file, the me
 
 ## Keeping your compiled pipelines across updates
 Compiled pipelines are saved in `%LOCALAPPDATA%\larp\cache`, outside the install folder, so updating or reinstalling never deletes them. The engine only reuses them if `vodka.exe` is byte-for-byte the same, so this launcher pins the engine version in `mylauncher/ENGINE_TAG` and only moves it on purpose. Changing the install folder or the cache folder also makes the engine start again.
+
+## Updating from inside the launcher
+When a newer release is on GitHub, an **Update available** button appears at the top. Pressing it (after you confirm) downloads `MyLauncher-Setup.exe`, checks it against the release's `SHA256SUMS.txt`, closes the launcher and opens the installer. Settings, saved pipelines and game files are kept. Turn the automatic check off on the Advanced page. It needs a release made by the build workflow, which stamps each build with its number.
