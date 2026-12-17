@@ -1,7 +1,7 @@
 # Notice
 
 This repository is a copy of **VODKA** by **skuza**
-(<https://github.com/skuza-oss/vodka>), taken from commit `0f331e0` on the
+(<https://github.com/skuza-oss/vodka>), taken from commit `6a4f304` (release v0.7.7) on the
 `main` branch, and is maintained here by **haptixJI** with further changes.
 
 - VODKA is licensed under **GPL-3.0-or-later**. This repository keeps the
