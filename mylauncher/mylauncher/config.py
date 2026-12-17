@@ -47,6 +47,7 @@ class Config:
     small_texture_cache: bool = False  # LARP_KEPT_MIPS_MB=128: smaller kept-texture cache, less video memory
 
     # Measuring: write the engine's timing report to a file you can send back.
+    mem_log: bool = False             # write video memory use to a file every 10 s
     profile_run: bool = False
     profile_detail: bool = False      # also the per-reason wait breakdown (bigger file)
 

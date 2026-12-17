@@ -454,3 +454,64 @@ def test_download_refuses_when_the_release_lists_no_checksum(monkeypatch, tmp_pa
     monkeypatch.setattr(updates, "_get", lambda url, timeout: b"")
     with pytest.raises(updates.UpdateError):
         updates.download(release, folder=tmp_path)
+
+
+# ---- memory report -------------------------------------------------------
+
+from mylauncher import memreport  # noqa: E402
+
+
+def _mem_line(card, in_use, budget=8800, outside=900, streamed=3000, kept=200):
+    # The shape of the engine's line (hostmem.rs `line`).
+    return (
+        f"2026-12-17T13:00:00Z  INFO larp_gpu::hostmem: the layer's memory on the host device, MB: on the card {card}: "
+        f"Streamed {streamed} (kept mip textures {kept}), Render targets 1500, Pipelines 400; free in the layer's heaps there 300 "
+        f"(of it in the streamed textures' heaps 120); in the PC's memory 2000: Upload 800; free in the layer's heaps there 50; "
+        f"the system's count: the card's own memory in use {in_use} of a budget of {budget}, the PC's shared with the card in "
+        f"use 100 of 16000; on the card and in no pool (the runtime's and the driver's, DLSS's, the swap chain, pipelines, "
+        f"descriptor heaps): {outside}"
+    )
+
+
+def test_a_memory_line_is_read():
+    s = memreport.parse_line(_mem_line(5000, 6900))
+    assert (s.card_mb, s.in_use_mb, s.budget_mb, s.outside_mb) == (5000, 6900, 8800, 900)
+    assert s.pools["Streamed"] == 3000 and s.pools["kept mip textures"] == 200 and s.pools["Render targets"] == 1500
+    assert memreport.parse_line("some other line") is None
+
+
+def test_a_climbing_log_is_called_climbing_and_names_the_part_that_grows():
+    lines = [_mem_line(5000 + i * 4, 6000 + i * 4, streamed=3000 + i * 4) for i in range(60)]  # 10 min of lines
+    out = "\n".join(memreport.report(memreport.parse("\n".join(lines))))
+    assert "It does climb" in out
+    assert "Streamed" in out
+
+
+def test_a_flat_log_is_called_steady():
+    lines = [_mem_line(5000, 6900) for _ in range(60)]
+    out = "\n".join(memreport.report(memreport.parse("\n".join(lines))))
+    assert "steady" in out
+
+
+def test_a_short_log_does_not_claim_a_trend_and_an_empty_one_says_what_to_do():
+    short = "\n".join(_mem_line(5000, 6900) for _ in range(3))
+    assert "Too short" in "\n".join(memreport.report(memreport.parse(short)))
+    assert "Memory log" in "\n".join(memreport.report([]))
+
+
+def test_going_over_the_budget_is_reported():
+    lines = [_mem_line(5000, 9000 if i > 4 else 6000) for i in range(10)]
+    assert "over the budget" in "\n".join(memreport.report(memreport.parse("\n".join(lines))))
+
+
+def test_memory_log_sets_the_engine_switch_and_a_file(tmp_path):
+    c = make_install(tmp_path)
+    c.mem_log = True
+    env = launch.play_command(c, OPTIONS, base={}).env
+    assert env["LARP_MEM_LOG"] == "1"
+    assert env["LARP_LOG_FILE"].endswith("memory-log.txt") and Path(env["LARP_LOG_FILE"]).is_absolute()
+    c.profile_run = True
+    assert launch.play_command(c, OPTIONS, base={}).env["LARP_LOG_FILE"].endswith("profile-log.txt")
+    c.mem_log = c.profile_run = False
+    off = launch.play_command(c, OPTIONS, base={"LARP_MEM_LOG": "1"}).env
+    assert "LARP_MEM_LOG" not in off

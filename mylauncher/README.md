@@ -27,3 +27,6 @@ Compiled pipelines are saved in `%LOCALAPPDATA%\larp\cache`, outside the install
 
 ## Updating from inside the launcher
 When a newer release is on GitHub, an **Update available** button appears at the top. Pressing it (after you confirm) downloads `MyLauncher-Setup.exe`, checks it against the release's `SHA256SUMS.txt`, closes the launcher and opens the installer. Settings, saved pipelines and game files are kept. Turn the automatic check off on the Advanced page. It needs a release made by the build workflow, which stamps each build with its number.
+
+## Checking whether video memory climbs
+On the Advanced page, tick **Memory log**, play for 20 minutes or more, close the game and press **Show memory report**. The engine writes a line about video memory every 10 seconds to `memory-log.txt` in the data folder; the report says whether use climbs and which part moves most. It reads the engine's own wording, so if a future engine changes those lines the report says how many it could read.

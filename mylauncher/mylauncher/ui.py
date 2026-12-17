@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from . import __version__, config as cfg, gpupref, graphics, hardware, runtimes, schema, settings_ini, updates
+from . import __version__, config as cfg, gpupref, graphics, hardware, runtimes, schema, settings_ini, updates, memreport
 from . import theme as T
 from .branding import APP_NAME, RELEASE_NAME
 from .launch import (
@@ -22,6 +22,7 @@ from .launch import (
     PREPARE_MODES,
     Command,
     LaunchError,
+    memory_log_path,
     nvprofile_command,
     nvprofile_elevated_command,
     play_command,
@@ -828,9 +829,20 @@ class App(ctk.CTk):
                 checkmark_color=T.ACCENT_FG, border_color=T.BORDER_STRONG, text_color=T.FG, font=T.font(13),
             ).grid(row=1, column=col, sticky="w", padx=PAD, pady=4)
         row = ctk.CTkFrame(measure, fg_color="transparent")
-        row.grid(row=2, column=0, columnspan=2, sticky="w", padx=PAD, pady=(2, 16))
+        row.grid(row=2, column=0, columnspan=2, sticky="w", padx=PAD, pady=(2, 8))
         ctk.CTkLabel(row, text="The report is profile-log.txt in the data folder.", font=T.font(11), text_color=T.SUBTLE).pack(side="left")
         quiet_button(row, "Open data folder", self._open_data, width=130, height=28).pack(side="left", padx=12)
+        mem = ctk.CTkFrame(measure, fg_color="transparent")
+        mem.grid(row=3, column=0, columnspan=2, sticky="w", padx=PAD, pady=(0, 16))
+        ctk.CTkCheckBox(
+            mem, text="Memory log (video memory every 10 s)", variable=self.vars["mem_log"], fg_color=T.ACCENT,
+            hover_color=T.ACCENT_HOVER, checkmark_color=T.ACCENT_FG, border_color=T.BORDER_STRONG,
+            text_color=T.FG, font=T.font(13),
+        ).pack(side="left")
+        quiet_button(mem, "Show memory report", self._show_memory_report, width=150, height=28).pack(side="left", padx=12)
+        ctk.CTkLabel(
+            mem, text="Play 20+ minutes, close the game, then press the button.", font=T.font(11), text_color=T.SUBTLE
+        ).pack(side="left")
 
         extra = card(page)
         extra.grid(row=5, column=0, sticky="ew", pady=(0, 12))
@@ -859,6 +871,30 @@ class App(ctk.CTk):
             upd, text="Updating keeps your settings, saved pipelines and game files. Nothing is installed without asking.",
             font=T.font(11), text_color=T.SUBTLE, anchor="w",
         ).grid(row=2, column=0, columnspan=2, sticky="w", padx=PAD, pady=(0, 16))
+
+    def _show_memory_report(self) -> None:
+        try:
+            config = self._collect()
+        except LaunchError as exc:
+            messagebox.showerror(APP_NAME, str(exc))
+            return
+        candidates = [memory_log_path(config), profile_log_path(config)]
+        found = [p for p in candidates if p.is_file()]
+        self.show("Log")
+        self._write("--- Memory report ---", "note")
+        if not found:
+            self._write("No memory log yet. Tick \"Memory log\", play for 20 minutes or more, close the game and try again.", "note")
+            return
+        path = max(found, key=lambda p: p.stat().st_mtime)
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            self._write(f"Could not read {path}: {exc}", "note")
+            return
+        seen = sum(1 for line in text.splitlines() if "memory on the host device" in line)
+        for line in memreport.report(memreport.parse(text), seen or None):
+            self._write(line, "note")
+        self._write(f"Log file: {path}", "note")
 
     def _suggest_stream(self) -> None:
         value = graphics.suggest_stream_budget(self._current_hw())
