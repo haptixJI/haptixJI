@@ -111,6 +111,11 @@ jobs:
           $got = (Get-FileHash own-engine/vodka.exe -Algorithm SHA256).Hash.ToLower()
           if ($want -ne $got) { throw "own vodka.exe hash mismatch: expected $want, got $got" }
           Copy-Item own-engine/vodka.exe stage/vodka.exe -Force
+          if (Test-Path own-engine/TRAINING.txt) {
+            # A PGO training build (docs/PGO-TRAINING.md): slower than normal, and it writes profile data.
+            "ENGINE_LABEL=PGO TRAINING engine, slower, not for everyday play" >> $env:GITHUB_ENV
+            Add-Content stage/ABOUT.txt "THIS IS A PGO TRAINING BUILD. It runs slower than normal and records profile data. Install a normal build for everyday play."
+          }
           "ENGINE_NOTE=haptixJI build of VODKA $env:ENGINE_TAG with changes (engine run ${{ inputs.engine_run }}, vodka.exe sha256 $got)" >> $env:GITHUB_ENV
           Add-Content stage/ABOUT.txt "Engine executable: built from this repository (run ${{ inputs.engine_run }}), see the source for the changes to VODKA $env:ENGINE_TAG."
 
@@ -140,9 +145,14 @@ jobs:
           $tag = "launcher-$env:LAUNCHER_VERSION-build${{ github.run_number }}"
           # Builds from any branch but main are test builds: marked pre-release so the launcher's
           # "Update available" button never offers them to anyone.
+          # A training build is always a pre-release, whatever the branch.
           $extra = @()
-          if ("${{ github.ref_name }}" -ne "main") { $extra += "--prerelease" }
+          if (("${{ github.ref_name }}" -ne "main") -or $env:ENGINE_LABEL) { $extra += "--prerelease" }
+          $suffix = ""
+          if ($env:ENGINE_LABEL) { $suffix = " + $env:ENGINE_LABEL" } elseif ($env:ENGINE_NOTE) { $suffix = " + own engine" }
+          $warn = ""
+          if ($env:ENGINE_LABEL) { $warn = " THIS IS A TRAINING BUILD: it is slower than normal and only meant for recording profile data. Do not use it for everyday play." }
           gh release create $tag @extra out/MyLauncher-Setup.exe out/MyLauncher-win64.zip out/SHA256SUMS.txt `
             --repo ${{ github.repository }} --target ${{ github.sha }} `
-            --title "My Launcher 3.0 (build ${{ github.run_number }}, VODKA $env:ENGINE_TAG$(if ($env:ENGINE_NOTE) { ' + own engine' }))" `
-            --notes "Download MyLauncher-Setup.exe and run it. It installs haptixJI, the launcher, together with the VODKA engine $env:ENGINE_TAG. You still need your own game files. Compare hashes with SHA256SUMS.txt."
+            --title "My Launcher 3.0 (build ${{ github.run_number }}, VODKA $env:ENGINE_TAG$suffix)" `
+            --notes "Download MyLauncher-Setup.exe and run it. It installs haptixJI, the launcher, together with the VODKA engine $env:ENGINE_TAG. You still need your own game files. Compare hashes with SHA256SUMS.txt.$warn"

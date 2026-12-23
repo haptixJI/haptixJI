@@ -12,11 +12,15 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "test = unit tests only (fast feedback), build = vodka.exe too"
+        description: "test = unit tests only, build = vodka.exe too, pgo-instrument = a slower training build that records where the code runs, pgo-use = vodka.exe optimised from a training run (see docs/PGO-TRAINING.md)"
         required: false
         default: "test"
         type: choice
-        options: [test, build]
+        options: [test, build, pgo-instrument, pgo-use]
+      pgo_tag:
+        description: "pgo-use only: the release whose attached .zip holds the .profraw files of a training run"
+        required: false
+        default: "pgo-data"
 
 permissions:
   contents: read
@@ -80,3 +84,110 @@ jobs:
         with:
           name: vodka-exe
           path: engine-out/*
+
+  # Profile-guided optimisation (PGO), explained in docs/PGO-TRAINING.md. The official release is
+  # built this way; our plain build is not. Step 1 (this job): a build that counts how often each
+  # part of the code runs. It flushes the counts every 30 seconds (feature `pgo-flush`), because the
+  # engine ends the process without running exit handlers. Step 2: play it, on the PC. Step 3:
+  # `pgo-use` builds the final exe from the counts. Functions whose code changed between steps 1
+  # and 3 simply get no profile; the rest keep theirs.
+  pgo-instrument:
+    if: inputs.mode == 'pgo-instrument'
+    runs-on: windows-2025
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: engine-pgo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: engine-pgo-
+      - name: Build the training vodka.exe (fat LTO, counters on, periodic flush)
+        shell: pwsh
+        run: |
+          $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter dxc.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "x64" } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $dxc) { throw "dxc.exe not found" }
+          $env:DXC = $dxc.FullName
+          $env:RUSTFLAGS = "-C target-cpu=x86-64-v3 -C profile-generate"
+          $env:CARGO_PROFILE_RELEASE_LTO = "fat"
+          $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1"
+          $sha = "${{ github.sha }}".Substring(0, 12)
+          $env:VODKA_BUILD_ID = "haptixji-pgo-train-$sha-${{ github.run_number }}"
+          cargo build --release --locked -p larp --features pgo-flush --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+          New-Item -ItemType Directory engine-out | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/vodka.exe engine-out/
+          (Get-FileHash engine-out/vodka.exe -Algorithm SHA256).Hash.ToLower() | Set-Content engine-out/vodka.exe.sha256
+          # The launcher build reads this marker and labels the release as a training build.
+          "PGO training build of commit ${{ github.sha }} (engine run ${{ github.run_number }})" | Set-Content engine-out/TRAINING.txt
+          Get-ChildItem engine-out | Format-Table Name, Length
+      # Same artifact name as a normal build, so the launcher build can bundle it (engine_run).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vodka-exe
+          path: engine-out/*
+
+  pgo-use:
+    if: inputs.mode == 'pgo-use'
+    runs-on: windows-2025
+    timeout-minutes: 150
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: engine-pgo-${{ hashFiles('Cargo.lock') }}
+          restore-keys: engine-pgo-
+      - name: Fetch and merge the training data
+        shell: pwsh
+        env:
+          PGO_TAG: ${{ inputs.pgo_tag }}
+        run: |
+          New-Item -ItemType Directory pgo-in, pgo-raw | Out-Null
+          gh release download "$env:PGO_TAG" --repo ${{ github.repository }} --pattern "*.zip" --dir pgo-in
+          if ($LASTEXITCODE -ne 0) { throw "no .zip attached to release $env:PGO_TAG" }
+          Get-ChildItem pgo-in -Filter *.zip | ForEach-Object { Expand-Archive $_.FullName -DestinationPath pgo-raw -Force }
+          $raw = Get-ChildItem pgo-raw -Recurse -Filter *.profraw
+          if (-not $raw) { throw "the zip holds no .profraw files" }
+          $raw | Format-Table Name, Length
+          rustup component add llvm-tools
+          $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { "$env:USERPROFILE\.rustup" }
+          $tool = Get-ChildItem "$rustupHome\toolchains" -Recurse -Filter llvm-profdata.exe | Select-Object -First 1
+          if (-not $tool) { throw "llvm-profdata.exe not found" }
+          & $tool.FullName merge -o "$PWD\merged.profdata" $raw.FullName
+          if ($LASTEXITCODE -ne 0) { throw "llvm-profdata merge failed" }
+          Get-Item merged.profdata | Format-Table Name, Length
+      - name: Build vodka.exe with the profile (fat LTO, one codegen unit)
+        shell: pwsh
+        run: |
+          $dxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter dxc.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match "x64" } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $dxc) { throw "dxc.exe not found" }
+          $env:DXC = $dxc.FullName
+          $env:RUSTFLAGS = "-C target-cpu=x86-64-v3 -C profile-use=$PWD\merged.profdata"
+          $env:CARGO_PROFILE_RELEASE_LTO = "fat"
+          $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1"
+          $sha = "${{ github.sha }}".Substring(0, 12)
+          $env:VODKA_BUILD_ID = "haptixji-pgo-$sha-${{ github.run_number }}"
+          cargo build --release --locked -p larp --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
+          New-Item -ItemType Directory engine-out | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/vodka.exe engine-out/
+          (Get-FileHash engine-out/vodka.exe -Algorithm SHA256).Hash.ToLower() | Set-Content engine-out/vodka.exe.sha256
+          Get-ChildItem engine-out | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vodka-exe
+          path: engine-out/*
+      # The merged profile is small; keeping it lets a later build reuse it without a new training run.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pgo-merged-profile
+          path: merged.profdata

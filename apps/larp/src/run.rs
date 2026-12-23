@@ -11,6 +11,31 @@ mod gi_ultra;
 fn start_pgo_flusher() {
     unsafe extern "C" {
         fn __llvm_profile_write_file() -> i32;
+        fn __llvm_profile_set_filename(pattern: *const std::ffi::c_char);
+    }
+    // Without `LLVM_PROFILE_FILE` the runtime writes a shared merge file
+    // (`default_%m.profraw`) into the working directory; merging is made for a process that
+    // writes once, at its end. This process writes every 30 seconds, so use one file per
+    // process (`%p`, no merging), written over whole each time, in a folder that is easy to find.
+    if std::env::var_os("LLVM_PROFILE_FILE").is_none() {
+        let dir = larp_core::Config::load().and_then(|cfg| cfg.cache_subdir("pgo"));
+        match dir {
+            Ok(dir) => {
+                let pattern = dir.join("vodka_%p.profraw");
+                match std::ffi::CString::new(pattern.to_string_lossy().into_owned()) {
+                    Ok(c) => {
+                        // Never freed: the runtime may keep the pointer for the process's life.
+                        let name = c.into_raw();
+                        // SAFETY: libclang_rt.profile is linked when built with
+                        // -Cprofile-generate; `name` is a valid NUL-terminated string, never freed.
+                        unsafe { __llvm_profile_set_filename(name) };
+                        tracing::info!(pattern = %pattern.display(), "pgo: profile data goes here");
+                    }
+                    Err(e) => tracing::warn!(%e, "pgo: profile folder name is not usable"),
+                }
+            }
+            Err(e) => tracing::warn!(%e, "pgo: no profile folder, the runtime's default is used"),
+        }
     }
     let _ = std::thread::Builder::new().name("pgo-flush".into()).spawn(|| {
         loop {
