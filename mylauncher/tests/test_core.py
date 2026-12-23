@@ -543,3 +543,24 @@ def test_report_warns_when_windows_commit_space_runs_low():
 
     samples, p = memreport.parse("\n".join([line(0, 9000), line(30, 8000)]))
     assert "likely cause" not in "\n".join(memreport.report(samples, p))
+
+
+def test_winmem_advises_only_when_the_game_may_not_fit():
+    from mylauncher import winmem
+
+    plenty = winmem.Memory(ram_mb=31 * 1024, ram_free_mb=18 * 1024, commit_limit_mb=60 * 1024, commit_free_mb=40 * 1024)
+    assert winmem.advice(plenty) == ""
+    assert winmem.advice(None) == ""
+    tight = winmem.Memory(ram_mb=31 * 1024, ram_free_mb=9 * 1024, commit_limit_mb=34 * 1024, commit_free_mb=12 * 1024)
+    text = winmem.advice(tight)
+    assert "12 GB" in text and "22 GB" in text and "page file" in text
+    full = winmem.Memory(ram_mb=31 * 1024, ram_free_mb=9 * 1024, commit_limit_mb=64 * 1024, commit_free_mb=12 * 1024)
+    assert "Close browsers" in winmem.advice(full)
+
+
+def test_winmem_read_is_none_off_windows():
+    import os
+    from mylauncher import winmem
+
+    if os.name != "nt":
+        assert winmem.read() is None

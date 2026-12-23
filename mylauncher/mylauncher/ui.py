@@ -12,7 +12,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from . import __version__, config as cfg, gpupref, graphics, hardware, runtimes, schema, settings_ini, updates, memreport
+from . import __version__, config as cfg, gpupref, graphics, hardware, runtimes, schema, settings_ini, updates, memreport, winmem
 from . import theme as T
 from .branding import APP_NAME, RELEASE_NAME
 from .launch import (
@@ -1026,7 +1026,11 @@ class App(ctk.CTk):
                 text_color=T.OK if check.ok else T.WARN,
             )
         failing = next((c for c in shown if not c.ok), None)
-        self.check_hint.configure(text=failing.text if failing else "Everything is ready.", text_color=T.MUTED)
+        memory = "" if failing else winmem.advice(winmem.read())
+        self.check_hint.configure(
+            text=failing.text if failing else (memory or "Everything is ready."),
+            text_color=T.WARN if memory else T.MUTED,
+        )
 
     # ---- actions -------------------------------------------------------
 

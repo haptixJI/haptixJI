@@ -71,8 +71,9 @@ jobs:
             Expand-Archive engine-dl/vodka-win64.zip -DestinationPath engine-x
           } else {
             # The upstream repository could not be reached. Reuse the engine files of our own earlier
-            # release (the same VODKA version), checked against that release's own hash list.
-            $prev = "launcher-3.0.0-build33"
+            # release of the unmodified engine (build 22, the official VODKA v0.7.7 files), checked
+            # against that release's own hash list.
+            $prev = "launcher-3.0.0-build22"
             Write-Host "Upstream VODKA is not reachable; reusing the engine files of $prev"
             gh release download $prev --repo ${{ github.repository }} --pattern "MyLauncher-win64.zip" --pattern "SHA256SUMS.txt" --dir engine-dl --clobber
             if ($LASTEXITCODE -ne 0) { throw "could not download $prev" }
