@@ -8,7 +8,7 @@ plus PGO together against thin LTO without PGO, on another PC (`CHANGELOG.md`), 
 
 This needs one training session on the PC that has the game. Nothing here changes the default build.
 
-## 1. Build the training exe (about 15 to 25 minutes in CI)
+## 1. Build the training exe (the compile took about 12 minutes in CI)
 
 1. GitHub, **Actions**, **Build engine**, **Run workflow**, branch `experiments`, mode `pgo-instrument`.
 2. When it is green, open the run and copy the long number at the end of its web address (the run id).
@@ -29,14 +29,15 @@ Install the training pre-release yourself, with the game closed. A new `vodka.ex
    in the `pgo` folder afterwards.
 2. **Second launch, the real one.** Play about ten minutes: walk and drive through busy streets, go indoors, a bit
    of everything that is slow for you. Do not pause or sit in menus. Quit.
-3. The folder now holds one `vodka_<number>.profraw` file for that run. Zip it.
+3. The folder now holds one `vodka_<number>.profraw` file for that run (about 8 MB: CI measured 8.2 MB for a run
+   that does almost nothing, so expect a little more). Zip it.
 
 Then install a normal build again for everyday play.
 
 ## 3. Hand the data to CI
 
 1. GitHub, **Releases**, **Draft a new release**, tag `pgo-data`, attach the zip, tick **pre-release**, **Publish**.
-   Release attachments can be up to 2 GB, so the size of the zip is not a problem. Do not commit the files.
+   Do not commit the files to the repository; a release attachment keeps them out of the source.
 2. **Actions**, **Build engine**, **Run workflow**, mode `pgo-use` (`pgo_tag` stays `pgo-data`).
    CI merges the files with `llvm-profdata` and builds `vodka.exe` with `-C profile-use`. It also keeps the merged
    profile as the artifact `pgo-merged-profile` (small), so a later build can reuse it.
@@ -60,4 +61,8 @@ Make it the default only when it is both faster and looks the same. Untested har
 - The profile comes from one PC and one play style. Another CPU can see a smaller gain.
 - A new exe means a full pipeline recompile on first launch (about 8 to 12 minutes). Code the training run did not
   touch is optimised for size, so that first recompile may take somewhat longer than with the official exe.
-- Nothing in this document has been run yet. The first real check is whether the `pgo-instrument` job builds.
+- Checked so far, in CI: the `pgo-instrument` job compiles and links (12 minutes, 51 MB exe); the training exe starts,
+  writes a profile when it ends normally (8.2 MB, 24,220 functions in the merged profile) and `llvm-profdata` of the
+  same toolchain reads and merges it; the `pgo-use` job downloads and unpacks a release zip and stops with a clear
+  message when it holds no `.profraw`. Not checked yet: a real play session, the first flush after 30 seconds
+  (CI cannot run the game), the final `pgo-use` build with real data, and whether the result is faster.
