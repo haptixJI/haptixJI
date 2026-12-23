@@ -97,7 +97,7 @@ jobs:
           Copy-Item LICENSE stage/LICENSE-GPL-3.0.txt
           @"
           haptixJI (My Launcher 3.0) $env:LAUNCHER_VERSION
-          Engine: VODKA $env:ENGINE_TAG (https://github.com/skuza-oss/vodka), GPL-3.0-or-later.
+          Engine: VODKA $tag (https://github.com/skuza-oss/vodka), GPL-3.0-or-later.
           Source for the engine and for this launcher: https://github.com/${{ github.repository }}
           The engine is the work of the VODKA authors. See NOTICE.md in the source.
           "@ | Set-Content stage/ABOUT.txt
