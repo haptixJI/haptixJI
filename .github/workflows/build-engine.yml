@@ -124,6 +124,24 @@ jobs:
           # The launcher build reads this marker and labels the release as a training build.
           "PGO training build of commit ${{ github.sha }} (engine run ${{ github.run_number }})" | Set-Content engine-out/TRAINING.txt
           Get-ChildItem engine-out | Format-Table Name, Length
+      # A training build that writes no profile is wasted play time, so check here: it must start, write
+      # a profile when it ends normally, and the llvm-profdata of this toolchain must be able to read it.
+      - name: Check the training exe starts and its profile can be read
+        shell: pwsh
+        run: |
+          $env:LLVM_PROFILE_FILE = "$PWD\smoke_%p.profraw"
+          & "$PWD\engine-out\vodka.exe" config
+          if ($LASTEXITCODE -ne 0) { throw "the training exe did not run (exit code $LASTEXITCODE)" }
+          $raw = Get-ChildItem smoke_*.profraw -ErrorAction SilentlyContinue
+          if (-not $raw) { throw "the training exe wrote no profile data when it ended" }
+          $raw | Format-Table Name, Length
+          rustup component add llvm-tools
+          $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { "$env:USERPROFILE\.rustup" }
+          $tool = Get-ChildItem "$rustupHome\toolchains" -Recurse -Filter llvm-profdata.exe | Select-Object -First 1
+          if (-not $tool) { throw "llvm-profdata.exe not found" }
+          & $tool.FullName merge -o smoke.profdata $raw.FullName
+          if ($LASTEXITCODE -ne 0) { throw "llvm-profdata could not read the profile" }
+          & $tool.FullName show smoke.profdata | Select-String "Total functions|Maximum function count|Instrumentation level"
       # Same artifact name as a normal build, so the launcher build can bundle it (engine_run).
       - uses: actions/upload-artifact@v4
         with:
