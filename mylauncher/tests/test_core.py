@@ -525,3 +525,21 @@ def test_going_over_the_budget_is_reported():
     lines = [_summary(t, card=9000 if t > 60 else 6000) for t in range(0, 300, 30)]
     samples, p = memreport.parse("\n".join(lines))
     assert "over the budget" in "\n".join(memreport.report(samples, p))
+
+
+def test_report_warns_when_windows_commit_space_runs_low():
+    def line(t, free):
+        return (
+            f"2026-12-17T18:{t // 60:02d}:{t % 60:02d}.000000Z  INFO larp_gpu::cardmem: card memory summary "
+            f"pools=Textures 100 ram_mb=11000 committed_mb=22000 pc_ram_free_mb=6000 pc_commit_free_mb={free} "
+            "card_mb=7000 budget_mb=8000 min_headroom_mb=900 pipelines=100 kept_mb=0"
+        )
+
+    samples, p = memreport.parse("\n".join([line(0, 9000), line(30, 1100)]))
+    out = "\n".join(memreport.report(samples, p))
+    assert "1100 MB at the lowest" in out
+    assert "committed up to 22000 MB" in out
+    assert "page file" in out and "likely cause" in out
+
+    samples, p = memreport.parse("\n".join([line(0, 9000), line(30, 8000)]))
+    assert "likely cause" not in "\n".join(memreport.report(samples, p))

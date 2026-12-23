@@ -39,6 +39,9 @@ class Sample:
     kept_mb: int
     headroom_mb: int | None
     pools: dict[str, int] = field(default_factory=dict)
+    committed_mb: int | None = None  # what the program has committed in Windows
+    commit_free_mb: int | None = None  # commit space Windows has left (RAM plus the page file)
+    ram_free_mb: int | None = None
 
 
 def _time(line: str) -> datetime | None:
@@ -81,6 +84,9 @@ def parse(text: str) -> tuple[list[Sample], int]:
                 kept_mb=_field(line, "kept_mb") or 0,
                 headroom_mb=_field(line, "min_headroom_mb"),
                 pools=pools,
+                committed_mb=_field(line, "committed_mb"),
+                commit_free_mb=_field(line, "pc_commit_free_mb"),
+                ram_free_mb=_field(line, "pc_ram_free_mb"),
             )
         )
     return samples, pressure_changes
@@ -103,6 +109,34 @@ def _minutes(seconds: float) -> str:
     return f"{seconds / 60:.0f} min" if seconds >= 90 else f"{seconds:.0f} s"
 
 
+LOW_COMMIT_MB = 2048  # under this much commit space left, Windows can refuse memory and the game can crash
+
+
+def _windows_memory(samples: list[Sample]) -> list[str]:
+    """What the run left of Windows' own memory: the commit space (RAM plus
+    the page file) that every program shares. When it runs out the game
+    freezes or closes even though RAM looks free."""
+    free = [s.commit_free_mb for s in samples if s.commit_free_mb is not None]
+    if not free:
+        return []
+    lines = [f"Windows commit space left (RAM plus page file): {min(free)} MB at the lowest."]
+    committed = [s.committed_mb for s in samples if s.committed_mb is not None]
+    if committed:
+        lines.append(f"The game itself had committed up to {max(committed)} MB.")
+    low = sum(1 for v in free if v < LOW_COMMIT_MB)
+    if low:
+        lines.append(
+            f"That was under {LOW_COMMIT_MB} MB in {low} of {len(free)} lines: Windows was close to running "
+            "out of memory. This is a likely cause of freezes or the game closing."
+        )
+        lines.append(
+            "Fix: close browsers and other apps while you play, and let Windows manage the page file "
+            "(Settings > System > About > Advanced system settings > Advanced > Performance Settings > "
+            "Advanced > Virtual memory: tick 'Automatically manage', or set at least 16 GB), then restart."
+        )
+    return lines
+
+
 def report(samples: list[Sample], pressure_changes: int = 0) -> list[str]:
     """The report, one line each."""
     if not samples:
@@ -122,6 +156,7 @@ def report(samples: list[Sample], pressure_changes: int = 0) -> list[str]:
     heads = [s.headroom_mb for s in samples if s.headroom_mb is not None]
     if heads:
         out.append(f"Closest it came to the budget: {min(heads)} MB of headroom.")
+    out += _windows_memory(samples)
     over = sum(1 for s in samples if s.card_mb > s.budget_mb)
     if over:
         out.append(f"It was over the budget in {over} of {len(samples)} lines.")
