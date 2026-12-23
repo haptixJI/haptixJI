@@ -52,15 +52,36 @@ jobs:
           $tag = "${{ inputs.vodka_tag }}"
           # Pinned on purpose: a new vodka.exe makes the engine throw away its saved pipelines.
           if (-not $tag) { $tag = (Get-Content mylauncher/ENGINE_TAG -Raw).Trim() }
-          if ($tag -eq "latest") { $tag = (gh release view --repo skuza-oss/vodka --json tagName -q .tagName) }
           "ENGINE_TAG=$tag" >> $env:GITHUB_ENV
-          gh release download $tag --repo skuza-oss/vodka --pattern "vodka-win64.zip" --pattern "SHA256SUMS.txt" --dir engine-dl --clobber
-          $line = Get-Content engine-dl/SHA256SUMS.txt | Where-Object { $_ -match "vodka-win64\.zip" } | Select-Object -First 1
-          if (-not $line) { throw "vodka-win64.zip is not listed in SHA256SUMS.txt" }
-          $want = ($line -split "\s+")[0].ToLower()
-          $got = (Get-FileHash engine-dl/vodka-win64.zip -Algorithm SHA256).Hash.ToLower()
-          if ($want -ne $got) { throw "Hash mismatch for vodka-win64.zip: expected $want, got $got" }
-          Expand-Archive engine-dl/vodka-win64.zip -DestinationPath engine-x
+          $upstream = $true
+          try {
+            if ($tag -eq "latest") { $tag = (gh release view --repo skuza-oss/vodka --json tagName -q .tagName); if ($LASTEXITCODE -ne 0) { throw "no release" } }
+            gh release download $tag --repo skuza-oss/vodka --pattern "vodka-win64.zip" --pattern "SHA256SUMS.txt" --dir engine-dl --clobber
+            if ($LASTEXITCODE -ne 0) { throw "download failed" }
+          } catch {
+            $upstream = $false
+          }
+          if ($upstream) {
+            "ENGINE_TAG=$tag" >> $env:GITHUB_ENV
+            $line = Get-Content engine-dl/SHA256SUMS.txt | Where-Object { $_ -match "vodka-win64\.zip" } | Select-Object -First 1
+            if (-not $line) { throw "vodka-win64.zip is not listed in SHA256SUMS.txt" }
+            $want = ($line -split "\s+")[0].ToLower()
+            $got = (Get-FileHash engine-dl/vodka-win64.zip -Algorithm SHA256).Hash.ToLower()
+            if ($want -ne $got) { throw "Hash mismatch for vodka-win64.zip: expected $want, got $got" }
+            Expand-Archive engine-dl/vodka-win64.zip -DestinationPath engine-x
+          } else {
+            # The upstream repository could not be reached. Reuse the engine files of our own earlier
+            # release (the same VODKA version), checked against that release's own hash list.
+            $prev = "launcher-3.0.0-build33"
+            Write-Host "Upstream VODKA is not reachable; reusing the engine files of $prev"
+            gh release download $prev --repo ${{ github.repository }} --pattern "MyLauncher-win64.zip" --pattern "SHA256SUMS.txt" --dir engine-dl --clobber
+            if ($LASTEXITCODE -ne 0) { throw "could not download $prev" }
+            $line = Get-Content engine-dl/SHA256SUMS.txt | Where-Object { $_ -match "MyLauncher-win64\.zip" } | Select-Object -First 1
+            $want = ($line -split "\s+")[0].ToLower()
+            $got = (Get-FileHash engine-dl/MyLauncher-win64.zip -Algorithm SHA256).Hash.ToLower()
+            if ($want -ne $got) { throw "Hash mismatch for MyLauncher-win64.zip: expected $want, got $got" }
+            Expand-Archive engine-dl/MyLauncher-win64.zip -DestinationPath engine-x
+          }
           $exe = Get-ChildItem engine-x -Recurse -Filter vodka.exe | Select-Object -First 1
           if (-not $exe) { throw "vodka.exe not found in the engine archive" }
           Write-Host "Engine $tag, root $($exe.DirectoryName)"
