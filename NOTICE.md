@@ -17,7 +17,7 @@ This repository is a copy of **VODKA** by **skuza**
 
 - The branch `engine-0.8.1` carries opt-in features that come from
   **PengVIn** through **20ktoolie/20kVI** (<https://github.com/20ktoolie/20kVI>,
-  GPL-3.0): the fast CPU jobs (`apps/larp/src/native_jobs.rs`) the load boost
+  GPL-3.0): the fast CPU jobs (`apps/larp/src/native_jobs.rs`), the load boost
   (`crates/larp-hle/src/modules/dstorage.rs`), and the streaming lookahead and
   reach (`crates/larp-gpu/src/lookahead.rs`), the last two changed here. The engine source
   of that branch is the copy 20kVI imports as VODKA 0.8.1.
