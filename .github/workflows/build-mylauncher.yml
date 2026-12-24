@@ -111,6 +111,14 @@ jobs:
           $got = (Get-FileHash own-engine/vodka.exe -Algorithm SHA256).Hash.ToLower()
           if ($want -ne $got) { throw "own vodka.exe hash mismatch: expected $want, got $got" }
           Copy-Item own-engine/vodka.exe stage/vodka.exe -Force
+          # Shaders compiled from the same source as this exe (the engine reads them from beside it).
+          if (Test-Path own-engine/shader-replace) {
+            Remove-Item stage/shader-replace -Recurse -Force
+            Copy-Item own-engine/shader-replace stage/shader-replace -Recurse
+            New-Item -ItemType Directory stage/licenses -Force | Out-Null
+            Copy-Item own-engine/licenses/* stage/licenses -Force
+            Write-Host (Get-Content own-engine/SHADERS.txt -Raw)
+          }
           if (Test-Path own-engine/TRAINING.txt) {
             # A PGO training build (docs/PGO-TRAINING.md): slower than normal, and it writes profile data.
             "ENGINE_LABEL=PGO TRAINING engine, slower, not for everyday play" >> $env:GITHUB_ENV
