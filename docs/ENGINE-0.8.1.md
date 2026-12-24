@@ -21,8 +21,8 @@ dependencies (see `COMPARE-PENGVIN.md`). It is not a full audit.
 
 ## New, off by default
 
-Both are plain environment variables, set in the launcher's Advanced, Extra box
-(one `KEY=VALUE` per line). Unset means nothing changes. They are listed in
+Each has a box in the launcher (Advanced, Speed experiments) and is an environment
+variable underneath. Unset means nothing changes. They are listed in
 `RUNTIME_ONLY` in the pipeline manifest, so switching them does not rebuild
 pipelines.
 
@@ -30,13 +30,29 @@ pipelines.
 |---|---|---|
 | `LARP_FAST_CPU_JOBS=1` | Four hot game functions run as AVX2 versions. Only for the exact game build `b99f876b...`; each site's bytes are checked before it is written, otherwise the game's own function stays. | Untested in play, here or by its author. A wrong replacement could crash or corrupt the game state. |
 | `LARP_STREAM_LOOKAHEAD=1.5` | Textures are asked for as if the camera were 1.5 s further along its way. | More card memory and CPU while moving. Untested. |
+| `LARP_LOAD_BOOST=1` | More threads unpack data while the game loads (six more on 6 cores / 12 threads). Loading means no game tick for 250 ms. | Off if `LARP_DSTORAGE_WORKERS` is set or the tick hook is missing. Untested in play. |
 | `LARP_STREAM_REACH=1.5` (1 to 2) | Finer texture levels are asked for from further out, also standing. | The same. On a 10 GB card this may bring the memory pressure back. |
+
+### What we changed in the ported code
+
+- **Lookahead and reach step aside for a full card.** They act whole with 384 MB
+  or more under the card's target, not at all with 128 MB or less or under any
+  streaming pressure, fading out in half a second and back in ten. Reason: a
+  recorded run on a 10 GB card sat about 470 MB under its target, so the options
+  as written could fill the card, have the same textures thinned, and load them
+  twice. The log says every 900 frames what share is in effect, with the camera
+  speed, which also shows whether the game's distances are metres.
+- **Load boost helpers stay off the workers' lock during play.** As written they
+  slept on the shared condition, which every submission wakes. Now they only
+  sleep and look every 100 ms.
 
 Credit: PengVIn (GPL-3.0), ported by 20ktoolie in 20kVI (GPL-3.0). Code is
 copied with the notices kept; see `NOTICE.md`.
 
 Left out on purpose: sun shadows, colour filter, tree LOD, draw scale up to
-300 %, load boost, read-ahead, victory.exe. Those are not what we were testing.
+300 %, read-ahead, victory.exe. The picture options cost card or CPU time we do
+not have. Read-ahead prefetches compressed data; its gain on an SSD with a filled
+decoded-data store is likely small.
 
 ## Not measured
 

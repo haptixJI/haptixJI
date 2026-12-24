@@ -23,6 +23,17 @@
 //! the finer levels are then already on their way while the texture is
 //! still that much further off, standing, walking or turning a corner.
 
+//!
+//! haptixJI: both step aside for a full card ([`note_room`]). Finer levels
+//! asked for earlier take card memory, and a 10 GB card played with some
+//! 470 MB under its target; without this the options would fill the card,
+//! the streaming pressure would thin the same textures again, and the CPU
+//! would load them twice. They fade out as the room under the target goes
+//! from [`FULL_ROOM`] to [`NO_ROOM`], quickly, and come back slowly.
+//!
+//! From PengVIn's idea, as written by 20ktoolie for 20kVI (GPL-3.0),
+//! <https://github.com/20ktoolie/20kVI>.
+
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
@@ -50,6 +61,21 @@ static SAMPLES: AtomicU64 = AtomicU64::new(0);
 pub const MOST_REACH: f32 = 2.0;
 /// The streaming reach (f32 bits): 1 the title's own.
 static REACH: AtomicU32 = AtomicU32::new(0x3f80_0000);
+/// The room (bytes under the card's target) from which both options act whole,
+/// and at which they no longer act.
+const FULL_ROOM: i64 = 384 << 20;
+const NO_ROOM: i64 = 128 << 20;
+/// The most the share changes in a frame: gone in half a second at 60 frames
+/// a second, whole again in ten, so a card near the limit does not have the
+/// same textures dropped and loaded in turn.
+const FADE_OUT: f32 = 1.0 / 30.0;
+const FADE_IN: f32 = 1.0 / 600.0;
+/// Frames between the log's lines while an option is on.
+const REPORT_FRAMES: u64 = 900;
+/// The share of both options the card has room for (f32 bits), 0 to 1.
+static SHARE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+/// The camera's smoothed speed, m/s (f32 bits), for the log.
+static SPEED_NOW: AtomicU32 = AtomicU32::new(0);
 static SPEED: Mutex<Speed> = Mutex::new(Speed { last: None, speed: 0.0 });
 
 /// The option: how many seconds ahead textures are asked for; 0 off.
@@ -77,6 +103,7 @@ pub fn note_camera(position: [f32; 3]) {
     static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     let now = START.get_or_init(Instant::now).elapsed().as_millis() as u64;
     let speed = SPEED.lock().unwrap_or_else(|e| e.into_inner()).step(position, now);
+    SPEED_NOW.store(speed.to_bits(), Relaxed);
     AHEAD.store(ahead(speed, seconds).to_bits(), Relaxed);
     let n = SAMPLES.fetch_add(1, Relaxed);
     if n == 0 {
@@ -91,7 +118,45 @@ pub fn ahead_now() -> f32 {
     if !asked() {
         return 0.0;
     }
-    f32::from_bits(AHEAD.load(Relaxed))
+    f32::from_bits(AHEAD.load(Relaxed)) * share()
+}
+
+fn share() -> f32 {
+    f32::from_bits(SHARE.load(Relaxed))
+}
+
+/// The card's room this frame: `room` bytes under its target (negative over
+/// it, `None` without a usable budget, which changes nothing) at the streaming
+/// pressure's `level`. Called once a frame (`crate::cardmem`).
+pub(crate) fn note_room(frame: u64, level: u32, room: Option<i64>) {
+    let reach = f32::from_bits(REACH.load(Relaxed));
+    if !asked() && reach <= 1.0 {
+        return;
+    }
+    if let Some(room) = room {
+        SHARE.store(next_share(share(), level, room).to_bits(), Relaxed);
+    }
+    if frame.is_multiple_of(REPORT_FRAMES) {
+        tracing::info!(
+            share = share(),
+            speed_m_s = f32::from_bits(SPEED_NOW.load(Relaxed)),
+            ahead_m = ahead_now(),
+            reach = reach_now(),
+            room_mb = room.map(|r| r >> 20),
+            level,
+            "streaming lookahead: what the card has room for"
+        );
+    }
+}
+
+/// The share a frame later: towards what `room` allows, none under pressure.
+fn next_share(now: f32, level: u32, room: i64) -> f32 {
+    let asked = if level > 0 {
+        0.0
+    } else {
+        ((room - NO_ROOM) as f32 / (FULL_ROOM - NO_ROOM) as f32).clamp(0.0, 1.0)
+    };
+    now + (asked - now).clamp(-FADE_OUT, FADE_IN)
 }
 
 /// The option: how many times further out streamed textures are asked for
@@ -105,7 +170,9 @@ pub fn set_reach(factor: f32) {
 
 /// The streaming reach now: read at every band the title picks.
 pub fn reach_now() -> f32 {
-    f32::from_bits(REACH.load(Relaxed))
+    let reach = f32::from_bits(REACH.load(Relaxed));
+    // Bit for bit the title's own at 1.
+    if reach <= 1.0 { 1.0 } else { 1.0 + (reach - 1.0) * share() }
 }
 
 /// The squared distance `d2` as it reads with `reach`: divided by its
@@ -257,6 +324,26 @@ mod tests {
         assert_eq!(reach_now(), 1.0);
         set_reach(1.0);
         assert_eq!(reach_now(), 1.0);
+    }
+
+    #[test]
+    fn a_full_card_fades_the_options_out_quickly_and_back_slowly() {
+        const MB: i64 = 1 << 20;
+        let after = |mut share: f32, frames: u32, level, room| {
+            for _ in 0..frames {
+                share = next_share(share, level, room);
+            }
+            share
+        };
+        assert_eq!(after(1.0, 100, 0, 470 * MB), 1.0, "room enough: whole");
+        assert!(after(1.0, 31, 0, 100 * MB) < 1e-5, "near the target: gone in half a second");
+        assert!(after(1.0, 31, 0, -50 * MB) < 1e-5, "over it too");
+        assert!(after(1.0, 31, 1, 2000 * MB) < 1e-5, "and under the streaming pressure, whatever the room");
+        assert!(after(0.0, 60, 0, 470 * MB) < 0.11, "back slowly");
+        assert!(after(0.0, 601, 0, 470 * MB) > 0.999);
+        // Half the room, half the share, from either side.
+        assert!((after(1.0, 700, 0, 256 * MB) - 0.5).abs() < 1e-3);
+        assert!((after(0.0, 700, 0, 256 * MB) - 0.5).abs() < 1e-3);
     }
 
     #[test]

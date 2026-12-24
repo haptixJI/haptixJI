@@ -58,6 +58,8 @@ jobs:
           # The hook table and the opt-in job functions and band rule (0.8.1 branch).
           cargo test --locked -p larp-game --lib -- hooks
           if ($LASTEXITCODE -ne 0) { throw "cargo test (larp-game hooks) failed" }
+          cargo test --locked -p larp-hle --lib -- dstorage
+          if ($LASTEXITCODE -ne 0) { throw "cargo test (larp-hle dstorage) failed" }
           cargo test --locked -p larp --bin vodka -- native_jobs stream_band_tests
           if ($LASTEXITCODE -ne 0) { throw "cargo test (larp native_jobs, stream_band) failed" }
 

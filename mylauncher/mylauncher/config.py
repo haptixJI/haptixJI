@@ -44,6 +44,11 @@ class Config:
     exp_scoped_barriers: bool = False  # VODKA_SCOPED_BARRIERS: narrower GPU waits around copies
     exp_adaptive_mips: bool = False    # LARP_ADAPTIVE_MIP_LIMITS: more texture requests when frames fall behind
     exp_storage_priority: bool = False # LARP_DSTORAGE_PRIORITY=match: storage workers match translator priority
+    # From PengVIn through 20kVI; need an engine built from this repository (0.8.1 or later).
+    exp_fast_cpu_jobs: bool = False    # LARP_FAST_CPU_JOBS: four busy game functions as AVX2 versions
+    exp_load_boost: bool = False       # LARP_LOAD_BOOST: more unpacking threads while the game loads
+    exp_textures_ahead: bool = False   # LARP_STREAM_LOOKAHEAD=1.5: ask for textures 1.5 s ahead of the camera
+    exp_textures_reach: bool = False   # LARP_STREAM_REACH=1.5: ask for finer textures from further out
     small_texture_cache: bool = False  # LARP_KEPT_MIPS_MB=128: smaller kept-texture cache, less video memory
 
     # Measuring: write the engine's timing report to a file you can send back.

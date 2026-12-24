@@ -802,6 +802,10 @@ class App(ctk.CTk):
         ).grid(row=1, column=0, sticky="w", padx=PAD, pady=(0, 6))
         for n, (name, title, why) in enumerate(
             (
+                ("exp_fast_cpu_jobs", "Fast CPU jobs", "Runs four of the game's busiest functions as faster versions. For processor limits. Could crash if one is wrong."),
+                ("exp_load_boost", "Load boost", "More unpacking threads on loading screens only. Sleeps while you play."),
+                ("exp_textures_ahead", "Load textures ahead of you", "Asks for road and car textures 1.5 s earlier when driving. Backs off when video memory is nearly full."),
+                ("exp_textures_reach", "Sharper textures further away", "Asks for detail from 1.5x further out, even standing. Uses more video memory; backs off when nearly full."),
                 ("exp_submit_ahead", "Queue submissions on their own thread", "May cut processor waiting when the game thread is the limit."),
                 ("exp_scoped_barriers", "Narrower GPU waits around copies", "May reduce GPU stalls; could show up as glitches if it is wrong."),
                 ("exp_adaptive_mips", "Adaptive texture requests", "Asks for more textures per frame after slow frames. Helps pop-in."),

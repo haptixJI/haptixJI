@@ -682,6 +682,46 @@ fn burst_workers_for(base: usize, primary: usize, ecores: usize) -> usize {
     }
 }
 
+/// The load boost's helpers (`LARP_LOAD_BOOST=1`; from 20ktoolie's 20kVI, GPL-3.0,
+/// <https://github.com/20ktoolie/20kVI>): low-priority workers that run
+/// only while the title loads (no game tick for [`LOADING_AFTER_MS`]), when
+/// frame pacing is not at stake. They fill the CPU up to all its threads
+/// but two, within the workers the memory allows. Hybrid CPUs already
+/// stream on their E-cores.
+fn load_helpers_for(base: usize, primary: usize, burst: usize, parallelism: usize, ecores: usize) -> usize {
+    if ecores >= 4 {
+        return 0;
+    }
+    parallelism.saturating_sub(2).min(base).saturating_sub(primary + burst)
+}
+
+/// How long without a game tick the title counts as loading.
+const LOADING_AFTER_MS: u64 = 250;
+
+/// Whether the load boost's helpers start: asked, no fixed worker count
+/// (`LARP_DSTORAGE_WORKERS`), and the game tick hooked, without which every
+/// moment would look like loading.
+fn load_boost_allowed(asked: bool, explicit_workers: bool, tick_hooked: bool) -> bool {
+    asked && !explicit_workers && tick_hooked
+}
+
+/// Whether the title loads, from the time since its last game tick (`None`:
+/// none yet, as at the first load).
+fn loading(since_game_tick_ms: Option<u64>) -> bool {
+    since_game_tick_ms.is_none_or(|ms| ms >= LOADING_AFTER_MS)
+}
+
+/// The reader slots every file keeps: one per streaming, burst and load
+/// worker. Whichever worker reads a file first sizes them, so all set this.
+fn reader_slots(workers: usize, burst: usize, load: usize) -> usize {
+    workers + burst + load
+}
+
+/// `LARP_LOAD_BOOST=1`: extra workers while the title loads. Off when unset.
+fn load_boost_asked() -> bool {
+    std::env::var("LARP_LOAD_BOOST").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+}
+
 /// Opt in to matching the list translators on busy CPUs (@marquezinii, #1276).
 /// Unset and unknown values keep normal priority without reading translator settings.
 #[cfg(any(windows, test))]
@@ -755,10 +795,20 @@ fn scheduler() -> Option<&'static Scheduler> {
             ecores,
             explicit.is_some(),
         );
+        let asked = load_boost_asked();
+        let tick_hooked = larp_gpu::reflex::game_tick_hooked();
+        if asked && !tick_hooked {
+            tracing::warn!("dstorage: load boost off: the game tick is not hooked for this build, so loading cannot be told from play");
+        }
+        let load = if load_boost_allowed(asked, explicit.is_some(), tick_hooked) {
+            load_helpers_for(dstorage_workers_for(total_ram_gib(), parallelism), workers, burst, parallelism, ecores)
+        } else {
+            0
+        };
         let mut slot = 0;
         let (started, burst_started) = spawn_workers(workers, burst, |i, helper| {
             let name = if helper { format!("dstorage burst {i}") } else { format!("dstorage {i}") };
-            let reader = (slot, workers + burst);
+            let reader = (slot, reader_slots(workers, burst, load));
             let started = std::thread::Builder::new()
                 .name(name)
                 .spawn(move || {
@@ -774,10 +824,25 @@ fn scheduler() -> Option<&'static Scheduler> {
             lanes.primary_workers = started;
             lanes.burst_threshold = (burst_started > 0).then_some((started * 2).max(4));
         }
+        let mut load_started = 0;
+        for i in 0..load {
+            let reader = slot + load_started;
+            if std::thread::Builder::new()
+                .name(format!("dstorage load {i}"))
+                .spawn(move || {
+                    READER_SLOT.set((reader, reader_slots(workers, burst, load)));
+                    work_while_loading(scheduler);
+                })
+                .is_ok()
+            {
+                load_started += 1;
+            }
+        }
         tracing::info!(
             workers = started,
             requested = workers,
             burst = burst_started,
+            load = load_started,
             "dstorage: workers"
         );
         #[cfg(feature = "diagnostics")]
@@ -983,7 +1048,63 @@ fn work(scheduler: &'static Scheduler, burst: bool, reader: usize, guard: bool) 
     }
 }
 
+/// A load helper's loop: while the title loads, the next read of the most
+/// deserving queue, as a burst helper runs it (below normal, no boost).
+///
+/// While the game plays it only sleeps, off the workers' lock and condition
+/// (haptixJI; 20kVI's slept on the condition). Every submission wakes all who
+/// wait there, so six helpers would each take the lock on every one of them,
+/// on a CPU with none to spare. A load is noticed within [`LOAD_LOOK`].
+fn work_while_loading(scheduler: &'static Scheduler) {
+    /// How often a helper looks whether a load began.
+    const LOAD_LOOK: Duration = Duration::from_millis(100);
+    crate::modules::placement::bind_background_ecores(true);
+    let _ = set_worker_priority(THREAD_PRIORITY_BELOW_NORMAL, true);
+    loop {
+        if !loading(larp_gpu::reflex::since_game_tick_ms()) {
+            std::thread::sleep(LOAD_LOOK);
+            continue;
+        }
+        let mut lanes = scheduler.lock();
+        let Some(mut job) = lanes.start_for_load(false, true) else {
+            // A load with nothing to read: the next submission wakes it.
+            drop(scheduler.work.wait_timeout(lanes, LOAD_LOOK).unwrap_or_else(|e| e.into_inner()));
+            continue;
+        };
+        drop(lanes);
+        stats::started(job.queued);
+        let result = execute(&job.request, job.into.as_ref());
+        // As in [`work`]: staging back first, then the read's mip landing.
+        if matches!(job.into, Some(Destination::Buffer(_))) && job.staging > 0 {
+            let mut lanes = scheduler.lock();
+            lanes.release_staging(&mut job);
+            scheduler.wake_staging(&mut lanes);
+        }
+        if let Some(into) = job.into.take() {
+            larp_gpu::mips::landed(into, result.is_ok());
+        }
+        stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
+        job.request.release_file();
+        let mut lanes = scheduler.lock();
+        lanes.finish(&job, result.map(drop));
+        scheduler.wake_staging(&mut lanes);
+        if lanes.finished_waiters > 0 {
+            scheduler.finished.notify_all();
+        }
+    }
+}
+
 impl Lanes {
+    /// A load helper's next read: any waiting read while the title loads
+    /// (`loading`), taken as a burst helper takes one (no primary); none
+    /// while it plays. Declining marks no staging starved.
+    fn start_for_load(&mut self, guard: bool, loading: bool) -> Option<Job> {
+        if !loading || self.lanes.values().all(|lane| lane.reads.is_empty()) {
+            return None;
+        }
+        self.start_read(true, guard)
+    }
+
     /// Burst workers only admit work when queued reads build up past the burst
     /// threshold or a High/Realtime lane (`class >= 2`) is waiting while the
     /// primary workers are occupied. Declining due to low load must not mark
@@ -2396,6 +2517,41 @@ mod queue_tests {
     }
 
     #[test]
+    fn load_helpers_fill_the_cpu_but_two_threads_on_shared_cpus() {
+        // 6C/12T with 32 GB: 12 by memory, 2 primaries, 2 burst helpers; 6 more while loading.
+        assert_eq!(load_helpers_for(12, 2, 2, 12, 0), 6);
+        // A small CPU has none to spare.
+        assert_eq!(load_helpers_for(4, 2, 2, 8, 0), 0);
+        // Hybrid CPUs already stream on their E-cores.
+        assert_eq!(load_helpers_for(12, 4, 0, 16, 4), 0);
+        // Large CPUs already run every worker their memory allows.
+        assert_eq!(load_helpers_for(16, 16, 0, 32, 0), 0);
+    }
+
+    #[test]
+    fn the_title_loads_while_no_game_tick_ran_lately() {
+        assert!(loading(None), "before the first game tick");
+        assert!(!loading(Some(10)));
+        assert!(!loading(Some(LOADING_AFTER_MS - 1)));
+        assert!(loading(Some(LOADING_AFTER_MS)));
+    }
+
+    #[test]
+    fn load_helpers_take_any_waiting_read_only_while_loading() {
+        let mut lanes = test_lanes(STAGING);
+        lanes.lanes.insert(1, Lane::new(0, 16));
+        assert!(lanes.start_for_load(false, true).is_none(), "nothing waits");
+        push_read(&mut lanes, 1, 1 << 20);
+        assert!(lanes.start_for_load(false, false).is_none(), "not while the game plays");
+        assert!(!lanes.starved);
+        // One read is no backlog for a burst helper, but a load helper takes it.
+        let job = lanes.start_for_load(false, true).expect("a waiting read while loading");
+        assert_eq!(job.lane, 1);
+        assert_eq!(lanes.busy_primaries, 0, "load helpers are no primaries");
+        lanes.finish(&job, Ok(()));
+    }
+
+    #[test]
     fn burst_workers_stay_idle_on_light_load_and_wake_on_backlog_or_urgent_lanes() {
         assert_eq!(burst_workers_for(4, 2, 0), 2);
         assert_eq!(burst_workers_for(12, 2, 0), 2);
@@ -3400,6 +3556,45 @@ mod queue_tests {
             let first = scope.spawn(move || worker(0));
             let second = scope.spawn(move || worker(1));
             assert_ne!(first.join().unwrap(), second.join().unwrap());
+        });
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn the_load_boost_needs_the_game_tick_to_tell_loading_from_play() {
+        assert!(load_boost_allowed(true, false, true));
+        assert!(!load_boost_allowed(false, false, true), "not asked");
+        assert!(!load_boost_allowed(true, true, true), "LARP_DSTORAGE_WORKERS keeps its count");
+        assert!(
+            !load_boost_allowed(true, false, false),
+            "without the tick hook every moment would look like loading"
+        );
+    }
+
+    #[test]
+    fn a_load_helper_reading_after_a_primary_worker_gets_its_own_handle() {
+        use std::os::windows::io::AsRawHandle;
+        let (workers, burst, load) = (2, 1, 3);
+        assert_eq!(reader_slots(workers, burst, load), 6, "a slot for every worker of every kind");
+        let path =
+            std::env::temp_dir().join(format!("larp-dstorage-load-slot-{}.bin", std::process::id()));
+        std::fs::write(&path, b"hello").unwrap();
+        let file = File::new(std::fs::File::open(&path).unwrap(), None);
+        let count = reader_slots(workers, burst, load);
+        std::thread::scope(|scope| {
+            // The primary worker reads the file first and sizes its slots.
+            scope.spawn(|| {
+                READER_SLOT.set((0, count));
+                file.reader();
+            });
+        });
+        std::thread::scope(|scope| {
+            let helper = scope.spawn(|| {
+                READER_SLOT.set((workers + burst + load - 1, count));
+                file.reader().as_raw_handle() as usize
+            });
+            assert_ne!(helper.join().unwrap(), file.file.as_raw_handle() as usize, "not the shared handle");
         });
         drop(file);
         std::fs::remove_file(path).unwrap();

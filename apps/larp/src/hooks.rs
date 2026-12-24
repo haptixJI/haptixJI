@@ -1426,6 +1426,9 @@ pub fn reflex(blake3_hex: &str, base: usize) {
         match unsafe { larp_loader::detour(base + f.rva, f.entry, f.rip_relative, replacement, original) } {
             Ok(()) => {
                 tracing::debug!("hook: {name} at title+{:#x} (Reflex)", f.rva);
+                if std::ptr::eq(original, &INGAME_TICK) {
+                    larp_gpu::reflex::note_game_tick_hooked();
+                }
                 #[cfg(feature = "diagnostics")]
                 if std::ptr::eq(original, &INGAME_TICK) {
                     larp_gpu::ticks::configure();

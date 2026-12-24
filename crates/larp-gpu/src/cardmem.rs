@@ -512,6 +512,7 @@ pub(crate) fn pressure_tick(frame: u64) {
              chooses); the nearest keep their detail longest"
         );
     }
+    crate::lookahead::note_room(frame, p.level, valid_card.map(|f| f.target() as i64 - f.used as i64));
     if let Some(f) = card {
         window.world.sample(f, p.level);
     }
