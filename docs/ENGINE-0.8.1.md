@@ -43,3 +43,14 @@ Left out on purpose: sun shadows, colour filter, tree LOD, draw scale up to
 Nothing here was run on a PC. CI compiles and runs the unit tests only. Before
 anyone changes a default, compare it against build 38 as in
 `docs/development/performance.md`, with matched scenes and visual checks.
+
+## What CI did (2026-12-24)
+
+- Unit tests for the card memory, pipeline manifest, lookahead, hook table, and the new job and band
+  tests: passed. Four warm-start worker tests from 0.8.1 assumed eight workers on a 32 GiB PC; they
+  were changed to follow our ten.
+- Full build (fat LTO): passed. Pre-release **build 44** bundles it.
+- The replacement shaders are compiled in CI with the Windows SDK's dxc from the same source, because
+  the loader reads them from beside `vodka.exe` and 0.8.1 changed them. Their combined fingerprint
+  does **not** equal the one the official launcher pins (compiler version differences are the likely
+  cause; not checked). Whether the game renders correctly with them is untested.
