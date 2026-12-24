@@ -350,7 +350,9 @@ pub fn run(
     crate::translate::activate_startup_journal(temp.with_file_name("crashes.log"))?;
     apply_denoiser_patches(&hash, image.base(), rr_at_start);
     crate::hooks::view_pool_free(&hash, image.base());
+    crate::hooks::stream_lookahead_from_env();
     crate::hooks::stream_band_choice(&hash, image.base());
+    crate::hooks::fast_cpu_jobs(&hash, image.base());
     crate::hooks::settings(&hash, image.base());
     crate::hooks::first_person(&hash, image.base());
     crate::hooks::turn_limit(&hash, image.base());

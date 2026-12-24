@@ -60,6 +60,12 @@ const RECORD: usize = 32;
 /// runtime knobs, logging, UI/presentation toggles, stall and crash
 /// diagnostics, and this switch itself.
 const RUNTIME_ONLY: &[&str] = &[
+    // haptixJI switches read by the layer when it starts, changing which
+    // texture levels are asked for and which CPU job code runs; none reaches
+    // a pipeline description.
+    "LARP_FAST_CPU_JOBS",
+    "LARP_STREAM_LOOKAHEAD",
+    "LARP_STREAM_REACH",
     // The view-age switch (`texevents`): whether a streamed texture's view
     // is made ahead and its slot held, or the young ones only counted. It
     // is read at record time and reaches no pipeline's description, so an

@@ -15,5 +15,11 @@ This repository is a copy of **VODKA** by **skuza**
 - This repository contains no game files, game code or game assets. A copy of
   the game must be supplied by the user, as described in `README.md`.
 
+- The branch `engine-0.8.1` carries two opt-in features that come from
+  **PengVIn** through **20ktoolie/20kVI** (<https://github.com/20ktoolie/20kVI>,
+  GPL-3.0): the fast CPU jobs (`apps/larp/src/native_jobs.rs`) and the streaming
+  lookahead and reach (`crates/larp-gpu/src/lookahead.rs`). The engine source
+  of that branch is the copy 20kVI imports as VODKA 0.8.1.
+
 Anyone who distributes a build of this code must also make the matching
 source available under the same license, as the GPL requires.

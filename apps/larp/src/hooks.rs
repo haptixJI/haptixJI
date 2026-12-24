@@ -2068,6 +2068,13 @@ extern "system" fn upscaler_mode_picked() -> u32 {
         picked
     };
     larp_hle::dlss::mode_picked(picked, answered);
+    // The postfx chain picks its upscaler once a frame, on the thread whose
+    // viewport [`camera`] reads: the streaming lookahead follows it there.
+    if larp_gpu::lookahead::asked()
+        && let Some(c) = camera()
+    {
+        larp_gpu::lookahead::note_camera([c.matrix[3][0], c.matrix[3][1], c.matrix[3][2]]);
+    }
     answered
 }
 
@@ -2417,20 +2424,67 @@ pub fn view_pool_free(blake3_hex: &str, base: usize) {
 /// levels through its own jobs and sets its own views; a texture whose
 /// class has fewer levels is capped by the title after this, as before.
 extern "system" fn stream_band(d2: f32, thresholds: *const f32, n: u32, scale: f32) -> u32 {
-    let x = d2 * scale;
     // With none the title reads nothing (the pointer need not be one).
-    let i = if n == 0 {
-        0
+    let thresholds: &[f32] = if n == 0 {
+        &[]
     } else {
         // SAFETY: the title's `n` thresholds, as the function it replaces
         // reads them.
-        let thresholds = unsafe { std::slice::from_raw_parts(thresholds, n as usize) };
-        thresholds.iter().position(|&t| t > x).unwrap_or(n as usize)
+        unsafe { std::slice::from_raw_parts(thresholds, n as usize) }
     };
-    let band = 3u32.saturating_sub(i as u32);
+    let band = band_for(d2, thresholds, scale, larp_gpu::lookahead::ahead_now(), larp_gpu::lookahead::reach_now());
     // The player's texture detail, or the streaming pressure's thinning by
     // distance where that asks for more (`larp_hle::cardmem::band_drop`).
     band.saturating_sub(larp_hle::cardmem::band_drop(band))
+}
+
+/// The title's band rule for a texture at squared distance `d2`, as it is
+/// once the camera has gone `ahead` metres nearer
+/// (`larp_gpu::lookahead`, 0 for the title's own) and with every distance
+/// divided by `reach` (1 for the title's own): 3 the finest.
+///
+/// The lookahead and the reach come from PengVIn and 20kVI (GPL-3.0):
+/// <https://github.com/20ktoolie/20kVI>, `stream_lookahead` and `stream_reach`.
+fn band_for(d2: f32, thresholds: &[f32], scale: f32, ahead: f32, reach: f32) -> u32 {
+    use larp_gpu::lookahead::{predicted_d2, reached_d2};
+    let x = reached_d2(predicted_d2(d2, ahead), reach) * scale;
+    let i = thresholds.iter().position(|&t| t > x).unwrap_or(thresholds.len());
+    3u32.saturating_sub(i as u32)
+}
+
+/// Reads `LARP_STREAM_LOOKAHEAD` (seconds, e.g. 1.5) and `LARP_STREAM_REACH`
+/// (1 to 2, e.g. 1.5) once at the start. Both are off when unset: the band
+/// is then the title's own, bit for bit. A larger reach or lookahead asks for
+/// finer texture levels earlier, which costs card memory and CPU; this is an
+/// untested switch. Call before the title runs.
+pub fn stream_lookahead_from_env() {
+    let read = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<f32>().ok());
+    if let Some(seconds) = read("LARP_STREAM_LOOKAHEAD").filter(|v| *v > 0.0) {
+        larp_gpu::lookahead::ask(seconds);
+        println!("stream lookahead  {seconds} s");
+    }
+    if let Some(factor) = read("LARP_STREAM_REACH").filter(|v| *v > 1.0) {
+        larp_gpu::lookahead::set_reach(factor);
+        println!("stream reach  {factor}x");
+    }
+}
+
+/// The AVX2 job functions (`crate::native_jobs`) in the image at `base`, if
+/// `LARP_FAST_CPU_JOBS` is 1 and it is a build we have the sites for. Off
+/// when unset, and then nothing is touched. Call before the title runs.
+pub fn fast_cpu_jobs(blake3_hex: &str, base: usize) {
+    let on = std::env::var("LARP_FAST_CPU_JOBS").is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"));
+    if !on {
+        return;
+    }
+    let Some(jobs) = larp_game::hooks::hooks(blake3_hex).and_then(|h| h.native_jobs) else {
+        tracing::warn!("hook: none for this build (fast CPU jobs): the title's own are kept");
+        return;
+    };
+    // SAFETY: the table is for this exact image (its hash), mapped at `base`; no title code runs yet.
+    let placed = unsafe { crate::native_jobs::install(base, &jobs) };
+    tracing::info!(?placed, "fast CPU jobs");
+    println!("fast CPU jobs  {}", placed.join(", "));
 }
 
 /// Replaces the title's band choice of streamed textures in the image at
@@ -3585,6 +3639,44 @@ pub fn population(blake3_hex: &str, base: usize) {
     }
     larp_hle::population::mark_hooked(crowd_ok, traffic_ok);
     larp_hle::population::set_hook_targets(&HOOK_CROWD_CAP, &HOOK_CROWD, &HOOK_TRAFFIC);
+}
+
+#[cfg(test)]
+mod stream_band_tests {
+    use super::*;
+
+    // Thresholds four times apart in squared distance: 50, 100 and 200 m.
+    const T: [f32; 3] = [2500.0, 10_000.0, 40_000.0];
+
+    #[test]
+    fn with_nothing_ahead_the_band_is_the_titles() {
+        assert_eq!(band_for(30.0 * 30.0, &T, 1.0, 0.0, 1.0), 3);
+        assert_eq!(band_for(80.0 * 80.0, &T, 1.0, 0.0, 1.0), 2);
+        assert_eq!(band_for(150.0 * 150.0, &T, 1.0, 0.0, 1.0), 1);
+        assert_eq!(band_for(300.0 * 300.0, &T, 1.0, 0.0, 1.0), 0);
+        assert_eq!(band_for(1.0, &[], 1.0, 0.0, 1.0), 3);
+    }
+
+    #[test]
+    fn the_way_ahead_asks_for_the_finer_band_earlier() {
+        // 150 m with 75 m ahead is asked for as at 75 m.
+        assert_eq!(band_for(150.0 * 150.0, &T, 1.0, 75.0, 1.0), 2);
+        // 80 m with 40 m ahead: the finest band already.
+        assert_eq!(band_for(80.0 * 80.0, &T, 1.0, 40.0, 1.0), 3);
+        // The title's own scale still applies after the prediction.
+        assert_eq!(band_for(150.0 * 150.0, &T, 4.0, 75.0, 1.0), 1);
+    }
+
+    #[test]
+    fn the_reach_asks_for_the_finer_band_further_out_even_standing() {
+        // Twice the reach: 80 m is asked for as at 40 m, 150 m as at 75 m.
+        assert_eq!(band_for(80.0 * 80.0, &T, 1.0, 0.0, 2.0), 3);
+        assert_eq!(band_for(150.0 * 150.0, &T, 1.0, 0.0, 2.0), 2);
+        assert_eq!(band_for(300.0 * 300.0, &T, 1.0, 0.0, 2.0), 1);
+        // 1.5 times: 140 m reads as 93 m, inside the 100 m threshold.
+        assert_eq!(band_for(140.0 * 140.0, &T, 1.0, 0.0, 1.5), 2);
+        assert_eq!(band_for(140.0 * 140.0, &T, 1.0, 0.0, 1.0), 1);
+    }
 }
 
 #[cfg(test)]

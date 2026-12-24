@@ -472,6 +472,22 @@ pub struct RainHeightRange {
     pub range_at: usize,
 }
 
+/// PengVIn `apps/pengvin/src/title/native_jobs.rs` (GPL-3.0, via 20kVI): four
+/// of the title's hot job functions, replaced whole by AVX2 versions of the
+/// same work.
+#[derive(Debug, Clone, Copy)]
+pub struct NativeJobs {
+    /// A map's key to index lookup (open addressing, or the identity).
+    pub index_lookup: Function,
+    /// The sphere selection: indices and squared distances of the spheres
+    /// around a point, eight at a time.
+    pub sphere_select: Function,
+    /// The bucket table's recycling of every chain into its free list.
+    pub recycle_buckets: Function,
+    /// The job graph's release of a finished job's dependents (bit-sliced counts).
+    pub release_dependencies: Function,
+}
+
 /// Fixed instance array and its sole append routine (#2700, @sanleesam #3217).
 #[derive(Debug, Clone, Copy)]
 pub struct InstanceList {
@@ -1295,6 +1311,8 @@ pub struct Hooks {
     pub video_planes: Option<VideoPlanes>,
     pub heap_events: Option<HeapEvents>,
     pub rain_height_range: Option<RainHeightRange>,
+    /// AVX2 versions of four hot job functions (`apps/larp` `native_jobs`).
+    pub native_jobs: Option<NativeJobs>,
     pub instance_list: Option<InstanceList>,
     pub record_room: Option<RecordRoom>,
     pub speech: Option<Speech>,
@@ -2048,6 +2066,20 @@ const HOOKS: &[Hooks] = &[Hooks {
             CallSite { rva: 0x359_DF10, bytes: [0xE8, 0x1B, 0xB5, 0xC0, 0xFD] },
         ],
         range_at: 0xF50,
+    }),
+    native_jobs: Some(NativeJobs {
+        index_lookup: Function { rva: 0x4_7DC0, entry: &[0x56, 0x83, 0x79, 0x1C, 0x00], rip_relative: &[] },
+        sphere_select: Function { rva: 0x54C_03E0, entry: &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x48], rip_relative: &[] },
+        recycle_buckets: Function {
+            rva: 0x55A_E100,
+            entry: &[0x56, 0x48, 0x8B, 0x81, 0x10, 0x00, 0x0F, 0x00],
+            rip_relative: &[],
+        },
+        release_dependencies: Function {
+            rva: 0x4E5_3AD0,
+            entry: &[0x48, 0x0F, 0xBF, 0xC2, 0x48, 0xC7, 0xC2, 0xE0, 0xFD, 0xFF, 0xFF],
+            rip_relative: &[],
+        },
     }),
     speech: Some(Speech {
         // push r15, r14, r13 / push r15, r14, r12 / push r14, rsi, rdi, rbp, rbx.
