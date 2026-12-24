@@ -53,7 +53,7 @@ jobs:
           if (-not $dxc) { throw "dxc.exe not found" }
           "DXC=$($dxc.FullName)" >> $env:GITHUB_ENV
           $env:DXC = $dxc.FullName
-          cargo test --locked -p larp-gpu --lib -- cardmem pipeline::make pipeline::manifest lookahead
+          cargo test --locked -p larp-gpu --lib -- cardmem pipeline::make pipeline::manifest lookahead list::thin
           if ($LASTEXITCODE -ne 0) { throw "cargo test failed" }
           # The hook table and the opt-in job functions and band rule (0.8.1 branch).
           cargo test --locked -p larp-game --lib -- hooks

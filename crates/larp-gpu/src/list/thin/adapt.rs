@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 pub(super) const WINDOW: Duration = Duration::from_millis(1000);
 /// What of a window is not counted: lists recorded before the switch are
 /// still being submitted.
-const SETTLE: Duration = Duration::from_millis(200);
+pub(super) const SETTLE: Duration = Duration::from_millis(200);
 /// Windows of each way per trial.
 pub(super) const PAIRS: usize = 6;
 /// How long the better way is kept before the next trial.
@@ -48,10 +48,10 @@ pub(super) const HOLD: Duration = Duration::from_secs(60);
 pub(super) const RETRY: Duration = Duration::from_secs(5);
 /// Neighbouring windows are compared only if their draws a frame are within
 /// this share of each other.
-const LIKE_DRAWS: f64 = 0.20;
+pub(super) const LIKE_DRAWS: f64 = 0.20;
 /// Below this many draws a frame (menus, loading screens) a window says
 /// nothing about the world and is not counted.
-const FEW_DRAWS: f64 = 500.0;
+pub(super) const FEW_DRAWS: f64 = 500.0;
 /// The share by which deferring must score better in a pair to count as a
 /// win.
 const MARGIN: f64 = 0.03;
@@ -76,7 +76,7 @@ pub(super) struct Window {
 }
 
 impl Window {
-    fn add(&mut self, ms: f64, draws: f64) {
+    pub(super) fn add(&mut self, ms: f64, draws: f64) {
         self.frames += 1;
         self.ms += ms;
         self.worst = self.worst.max(ms);
@@ -87,14 +87,18 @@ impl Window {
         }
     }
 
-    fn draws(&self) -> f64 {
+    pub(super) fn draws(&self) -> f64 {
         self.draws / f64::from(self.frames.max(1))
+    }
+
+    pub(super) fn mean_ms(&self) -> f64 {
+        self.ms / f64::from(self.frames.max(1))
     }
 
     /// Mean frame time, plus [`UNEVEN`] times the mean change from one frame
     /// to the next, plus [`TAIL`] times the longest frame's distance above the
     /// mean, ms; `None` if the window says nothing.
-    fn score(&self) -> Option<f64> {
+    pub(super) fn score(&self) -> Option<f64> {
         if self.frames < 3 || self.draws() < FEW_DRAWS {
             return None;
         }

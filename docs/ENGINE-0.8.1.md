@@ -33,6 +33,20 @@ pipelines.
 | `LARP_LOAD_BOOST=1` | More threads unpack data while the game loads (six more on 6 cores / 12 threads). Loading means no game tick for 250 ms. | Off if `LARP_DSTORAGE_WORKERS` is set or the tick hook is missing. Untested in play. |
 | `LARP_STREAM_REACH=1.5` (1 to 2) | Finer texture levels are asked for from further out, also standing. | The same. On a 10 GB card this may bring the memory pressure back. |
 
+### Our own: self-tuning (`LARP_THIN_TUNE=1`, off by default)
+
+Written here, not ported. In a recorded run on a 6-core CPU with twelve threads
+(engine 0.7.7), a stutter took a median 75 ms, and 35 ms of that was the frame's
+submission waiting for the threads that translate the draw lists. The engine
+fixes their count at half the CPU's threads, six there. The tuner compares six
+with four, with eight, and with the game's own threads doing the work, in
+one-second turns of like load, and keeps what is at least 3 % better in most
+pairs. If nothing is, it keeps six. A trial takes about 40 seconds of play and
+repeats after four minutes. The log lists every option's frame time
+(`deferred lists (tune)`), so one run measures the PC.
+
+Not known: whether any option beats six. A result of "six stays" is possible.
+
 ### What we changed in the ported code
 
 - **Lookahead and reach step aside for a full card.** They act whole with 384 MB

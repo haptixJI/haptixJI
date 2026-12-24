@@ -802,6 +802,7 @@ class App(ctk.CTk):
         ).grid(row=1, column=0, sticky="w", padx=PAD, pady=(0, 6))
         for n, (name, title, why) in enumerate(
             (
+                ("exp_auto_tune", "Self-tuning for your processor", "Tries different thread counts while you play and keeps the fastest. Uneven for the first minute or so."),
                 ("exp_fast_cpu_jobs", "Fast CPU jobs", "Runs four of the game's busiest functions as faster versions. For processor limits. Could crash if one is wrong."),
                 ("exp_load_boost", "Load boost", "More unpacking threads on loading screens only. Sleeps while you play."),
                 ("exp_textures_ahead", "Load textures ahead of you", "Asks for road and car textures 1.5 s earlier when driving. Backs off when video memory is nearly full."),
@@ -821,7 +822,7 @@ class App(ctk.CTk):
             ctk.CTkLabel(speed, text=why, font=T.font(11), text_color=T.SUBTLE, anchor="w").grid(
                 row=n * 2 - 1, column=0, sticky="w", padx=PAD + 34
             )
-        speed.grid_rowconfigure(20, minsize=14)
+        speed.grid_rowconfigure(40, minsize=14)
 
         measure = card(page)
         measure.grid(row=4, column=0, sticky="ew", pady=(0, 12))

@@ -65,6 +65,7 @@ const RUNTIME_ONLY: &[&str] = &[
     // a pipeline description.
     "LARP_FAST_CPU_JOBS",
     "LARP_LOAD_BOOST",
+    "LARP_THIN_TUNE",
     "LARP_STREAM_LOOKAHEAD",
     "LARP_STREAM_REACH",
     // The view-age switch (`texevents`): whether a streamed texture's view

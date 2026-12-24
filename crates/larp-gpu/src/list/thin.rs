@@ -94,6 +94,7 @@ pub(crate) fn on() -> bool {
 
 mod adapt;
 mod trace;
+mod tune;
 use trace::RecordingTrace;
 
 /// `LARP_DEFER_LISTS=auto` ([`adapt`]).
@@ -110,6 +111,13 @@ fn deferring() -> bool {
 /// A frame the title presented (`crate::host`'s meter): with
 /// `LARP_DEFER_LISTS=auto`, tells [`adapt`], which may switch who translates.
 pub(crate) fn frame(now: std::time::Instant) {
+    if tuning() {
+        // Nothing to choose where no list is written down.
+        if on() {
+            tune_frame(now);
+        }
+        return;
+    }
     if !AUTO.get().copied().unwrap_or(false) {
         return;
     }
@@ -131,6 +139,54 @@ pub(crate) fn frame(now: std::time::Instant) {
             v.pause().as_secs(),
         );
     }
+}
+
+/// `LARP_THIN_TUNE=1`: the count of translating threads is tried and chosen
+/// while the title runs ([`tune`]), in place of `LARP_DEFER_LISTS=auto`.
+fn tuning() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| opt_in_flag(std::env::var("LARP_THIN_TUNE").ok().as_deref()))
+}
+
+static TUNE: Mutex<Option<tune::Tune>> = Mutex::new(None);
+/// Translating threads at work at most: those past it sleep ([`start`]).
+/// Every thread there is, unless [`tune`] says otherwise.
+static WORKER_LIMIT: AtomicUsize = AtomicUsize::new(usize::MAX);
+
+fn worker_limit() -> usize {
+    WORKER_LIMIT.load(Acquire)
+}
+
+fn tune_frame(now: std::time::Instant) {
+    let mut tune = held(&TUNE);
+    let tune = tune.get_or_insert_with(|| {
+        let arms = tune::arms(usual_threads(), threads());
+        tracing::info!(?arms, "deferred lists (tune): trying these in turn, the first being untuned");
+        tune::Tune::new(now, arms)
+    });
+    let report = tune.frame(now, crate::draw::drawn());
+    let arm = tune.arm();
+    WORKER_LIMIT.store(arm.workers, Release);
+    DEFERRING.store(arm.defer, Relaxed);
+    let Some(report) = report else { return };
+    for f in &report.found {
+        tracing::info!(
+            workers = f.arm.workers,
+            ours = f.arm.defer,
+            pairs = f.pairs,
+            better_in = f.wins,
+            score_over_untuned = format_args!("{:.3}", f.ratio),
+            untuned_ms = format_args!("{:.1}", f.usual_ms),
+            ms = format_args!("{:.1}", f.arm_ms),
+            "deferred lists (tune): tried"
+        );
+    }
+    tracing::info!(
+        workers = report.chosen.workers,
+        ours = report.chosen.defer,
+        "deferred lists (tune): kept for the next {} s",
+        tune::HOLD.as_secs()
+    );
 }
 
 fn held<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1804,8 +1860,19 @@ fn threads() -> usize {
     static COUNT: OnceLock<usize> = OnceLock::new();
     *COUNT.get_or_init(|| {
         let explicit = std::env::var("LARP_THIN_THREADS").ok().and_then(|s| s.trim().parse().ok());
-        threads_for(crate::host::effective_frame_threads(), TOPOLOGY.get().map_or(0, |t| t.0), explicit)
+        let usual = threads_for(crate::host::effective_frame_threads(), TOPOLOGY.get().map_or(0, |t| t.0), explicit);
+        let _ = USUAL.set(usual);
+        // Tuning may try two more; they sleep until it does.
+        if tuning() { (usual + 2).min(MOST_THREADS) } else { usual }
     })
+}
+
+/// The translating threads there would be without [`tuning`].
+static USUAL: OnceLock<usize> = OnceLock::new();
+
+fn usual_threads() -> usize {
+    let all = threads();
+    USUAL.get().copied().unwrap_or(all)
 }
 
 #[cfg(test)]
@@ -1819,6 +1886,9 @@ pub(super) fn priority() -> i32 {
 
 fn start() {
     let n = threads();
+    if tuning() {
+        WORKER_LIMIT.store(usual_threads(), Release);
+    }
     let prio_mode = priority_mode();
     let fast_cores = fast_cores_enabled();
     let by_size = largest_first();
@@ -1839,6 +1909,12 @@ fn start() {
             let _registration = (prio_mode.peak_priority() > 0)
                 .then(|| WORKER_SLOTS[slot].register_current_thread());
             loop {
+                // Past the tuner's limit: asleep, off the queue's lock and
+                // condition, so no wake is lost on this thread. One already
+                // waiting for work takes at most one more recording first.
+                while i >= worker_limit() {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
                 let (mut recording, mut active) = {
                     let mut ready = held(&READY);
                     let mut tried_restore = false;
@@ -2242,7 +2318,7 @@ fn submitted_prefix(lists: &[This], mut send: Option<impl FnOnce(&[This])>) -> V
                     check_ready = smallest && !ready.queue.is_empty();
                     claim_pending(
                         &mut ready.queue, &pending, smallest,
-                        ACTIVE_WORKERS.load(Acquire), LIVE_WORKERS.load(Acquire),
+                        ACTIVE_WORKERS.load(Acquire), LIVE_WORKERS.load(Acquire).min(worker_limit()),
                     )
                 };
                 if let Some(rec) = claimed {
