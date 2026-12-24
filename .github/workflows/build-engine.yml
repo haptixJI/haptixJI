@@ -86,41 +86,7 @@ jobs:
           New-Item -ItemType Directory engine-out | Out-Null
           Copy-Item target/x86_64-pc-windows-msvc/release/vodka.exe engine-out/
           (Get-FileHash engine-out/vodka.exe -Algorithm SHA256).Hash.ToLower() | Set-Content engine-out/vodka.exe.sha256
-          # The compiled replacement shaders that belong to this source, chosen as scripts/build-release.ps1
-          # chooses them (the loader reads them from beside vodka.exe, so they must match it). Also the
-          # licence files the official zip carries.
-          $retiredText = (Get-Content -Raw crates/larp-gpu/src/retired_shaders.rs) -replace '(?m)//.*$', ''
-          $retired = [regex]::Matches($retiredText, '"([0-9a-f]{16}\.(?:compute|pixel|vertex|mesh))"') | ForEach-Object { $_.Groups[1].Value }
-          New-Item -ItemType Directory engine-out/shader-replace/nvidia-od | Out-Null
-          $names = @{}
-          foreach ($src in Get-ChildItem shaders/replace -File | Where-Object Extension -In '.hlsl','.views','.interface','.cbvs','.srvs','.tsrvs','.tuavs') {
-            $stem = [IO.Path]::GetFileNameWithoutExtension($src.Name).ToLowerInvariant()
-            if ($retired -contains $stem) { continue }
-            $name = if ($src.Extension -eq '.hlsl') { [IO.Path]::ChangeExtension($src.Name, '.dxil') } else { $src.Name }
-            $names[$name] = $true
-          }
-          $names["nvidia-od/191ecaed66eea3b1.compute.dxil"] = $true
-          foreach ($name in $names.Keys) {
-            $from = Join-Path "target/shader-replace" $name
-            if (-not (Test-Path $from)) { throw "missing compiled shader output $name" }
-            Copy-Item $from (Join-Path "engine-out/shader-replace" $name)
-          }
-          # The same fingerprint the official launcher pins (name, NUL, file SHA-256, names in ordinal order).
-          $sorted = [string[]]@($names.Keys); [Array]::Sort($sorted, [StringComparer]::Ordinal)
-          $hasher = [Security.Cryptography.IncrementalHash]::CreateHash([Security.Cryptography.HashAlgorithmName]::SHA256)
-          foreach ($name in $sorted) {
-            $hasher.AppendData([Text.Encoding]::UTF8.GetBytes($name)); $hasher.AppendData([byte[]]@(0))
-            $hasher.AppendData([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes((Join-Path "engine-out/shader-replace" $name))))
-          }
-          $pack = ([BitConverter]::ToString($hasher.GetHashAndReset()) -replace '-', '').ToLowerInvariant()
-          $pin = [regex]::Match((Get-Content -Raw launcher/src-tauri/src/pcsetup.rs), 'SHADER_PACK_SHA256:\s*&str\s*=\s*"([0-9a-f]{64})"').Groups[1].Value
-          "shader files: $($names.Count); pack $pack; the official launcher pins $pin; same: $($pack -eq $pin)" | Tee-Object engine-out/SHADERS.txt
-          New-Item -ItemType Directory engine-out/licenses | Out-Null
-          Copy-Item crates/larp-overlay/assets/OFL.txt engine-out/licenses/Archivo-OFL.txt
-          Copy-Item crates/larp-gpu/d3d12ma/LICENSE.txt engine-out/licenses/D3D12MA-LICENSE.txt
-          Copy-Item crates/larp-gpu/d3d12ma/NOTICES.txt engine-out/licenses/D3D12MA-NOTICES.txt
-          Copy-Item crates/larp-gpu/src/nis/LICENSE.txt engine-out/licenses/NIS-LICENSE.txt
-          Copy-Item crates/larp-ultrawide/CREDITS.txt engine-out/licenses/VI-Ultrawide-CREDITS.txt
+          ./.github/scripts/pack-engine-files.ps1
           Get-ChildItem engine-out | Format-Table Name, Length
       - uses: actions/upload-artifact@v4
         with:
@@ -163,6 +129,7 @@ jobs:
           New-Item -ItemType Directory engine-out | Out-Null
           Copy-Item target/x86_64-pc-windows-msvc/release/vodka.exe engine-out/
           (Get-FileHash engine-out/vodka.exe -Algorithm SHA256).Hash.ToLower() | Set-Content engine-out/vodka.exe.sha256
+          ./.github/scripts/pack-engine-files.ps1
           # The launcher build reads this marker and labels the release as a training build.
           "PGO training build of commit ${{ github.sha }} (engine run ${{ github.run_number }})" | Set-Content engine-out/TRAINING.txt
           Get-ChildItem engine-out | Format-Table Name, Length
@@ -188,7 +155,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: vodka-exe
-          path: engine-out/*
+          path: engine-out/**
 
   pgo-use:
     if: inputs.mode == 'pgo-use'
@@ -211,8 +178,14 @@ jobs:
           PGO_TAG: ${{ inputs.pgo_tag }}
         run: |
           New-Item -ItemType Directory pgo-in, pgo-raw | Out-Null
+          # The zip is attached to a release of that name, or is in a branch of that name (which holds nothing else).
           gh release download "$env:PGO_TAG" --repo ${{ github.repository }} --pattern "*.zip" --dir pgo-in
-          if ($LASTEXITCODE -ne 0) { throw "no .zip attached to release $env:PGO_TAG" }
+          if ($LASTEXITCODE -ne 0) {
+            git fetch --depth 1 origin "refs/heads/$env:PGO_TAG"
+            if ($LASTEXITCODE -ne 0) { throw "neither a release nor a branch named $env:PGO_TAG" }
+            git --work-tree=pgo-in checkout FETCH_HEAD -- .
+            git reset --quiet
+          }
           Get-ChildItem pgo-in -Filter *.zip | ForEach-Object { Expand-Archive $_.FullName -DestinationPath pgo-raw -Force }
           $raw = Get-ChildItem pgo-raw -Recurse -Filter *.profraw
           if (-not $raw) { throw "the zip holds no .profraw files" }
@@ -241,11 +214,12 @@ jobs:
           New-Item -ItemType Directory engine-out | Out-Null
           Copy-Item target/x86_64-pc-windows-msvc/release/vodka.exe engine-out/
           (Get-FileHash engine-out/vodka.exe -Algorithm SHA256).Hash.ToLower() | Set-Content engine-out/vodka.exe.sha256
+          ./.github/scripts/pack-engine-files.ps1
           Get-ChildItem engine-out | Format-Table Name, Length
       - uses: actions/upload-artifact@v4
         with:
           name: vodka-exe
-          path: engine-out/*
+          path: engine-out/**
       # The merged profile is small; keeping it lets a later build reuse it without a new training run.
       - uses: actions/upload-artifact@v4
         with:

@@ -802,7 +802,8 @@ class App(ctk.CTk):
         ).grid(row=1, column=0, sticky="w", padx=PAD, pady=(0, 6))
         for n, (name, title, why) in enumerate(
             (
-                ("exp_auto_tune", "Self-tuning for your processor", "Tries different thread counts while you play and keeps the fastest. Uneven for the first minute or so."),
+                ("exp_auto_tune", "Self-tuning for your processor", "Tries different thread settings while you play and keeps the fastest. Uneven for the first minute or so."),
+                ("exp_helpers_first", "Helper threads go first", "When a frame is stuck waiting for a helper thread, that thread runs before the game's own. Self-tuning tries this too."),
                 ("exp_fast_cpu_jobs", "Fast CPU jobs", "Runs four of the game's busiest functions as faster versions. For processor limits. Could crash if one is wrong."),
                 ("exp_load_boost", "Load boost", "More unpacking threads on loading screens only. Sleeps while you play."),
                 ("exp_textures_ahead", "Load textures ahead of you", "Asks for road and car textures 1.5 s earlier when driving. Backs off when video memory is nearly full."),

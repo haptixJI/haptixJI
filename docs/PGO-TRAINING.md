@@ -8,6 +8,9 @@ plus PGO together against thin LTO without PGO, on another PC (`CHANGELOG.md`), 
 
 This needs one training session on the PC that has the game. Nothing here changes the default build.
 
+**Shorter for 0.8.1:** its first launch compiled everything in under 90 seconds on the PC this is for, so one launch is
+enough there: play ten minutes, quit, zip. Skip the separate warm-up run in step 2.
+
 ## 1. Build the training exe (the compile took about 12 minutes in CI)
 
 1. GitHub, **Actions**, **Build engine**, **Run workflow**, branch `experiments`, mode `pgo-instrument`.
@@ -37,7 +40,7 @@ Then install a normal build again for everyday play.
 ## 3. Hand the data to CI
 
 1. GitHub, **Releases**, **Draft a new release**, tag `pgo-data`, attach the zip, tick **pre-release**, **Publish**.
-   Do not commit the files to the repository; a release attachment keeps them out of the source.
+   A branch named `pgo-data` that holds only the zip works too. Never put the files in a source branch.
 2. **Actions**, **Build engine**, **Run workflow**, mode `pgo-use` (`pgo_tag` stays `pgo-data`).
    CI merges the files with `llvm-profdata` and builds `vodka.exe` with `-C profile-use`. It also keeps the merged
    profile as the artifact `pgo-merged-profile` (small), so a later build can reuse it.

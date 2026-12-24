@@ -39,19 +39,23 @@ pub(super) struct Arm {
     pub(super) workers: usize,
     /// Whether they translate, or the title's own threads do.
     pub(super) defer: bool,
+    /// Whether those a submission waits for run above the title's own threads
+    /// (`super::boost_level`).
+    pub(super) first: bool,
 }
 
 /// The arms for a processor whose count untuned is `usual`: that first, two
-/// fewer, two more, and the title's own threads.
-pub(super) fn arms(usual: usize, most: usize) -> Vec<Arm> {
-    let mut arms = vec![Arm { workers: usual, defer: true }];
+/// fewer, two more, the title's own threads, and `first` the other way.
+pub(super) fn arms(usual: usize, most: usize, first: bool) -> Vec<Arm> {
+    let mut arms = vec![Arm { workers: usual, defer: true, first }];
     for workers in [usual.saturating_sub(2).max(2), (usual + 2).min(most)] {
-        let arm = Arm { workers, defer: true };
+        let arm = Arm { workers, defer: true, first };
         if !arms.contains(&arm) {
             arms.push(arm);
         }
     }
-    arms.push(Arm { workers: usual, defer: false });
+    arms.push(Arm { workers: usual, defer: false, first });
+    arms.push(Arm { workers: usual, defer: true, first: !first });
     arms
 }
 
@@ -237,10 +241,11 @@ impl Tune {
 mod tests {
     use super::*;
 
-    const SIX: Arm = Arm { workers: 6, defer: true };
-    const FOUR: Arm = Arm { workers: 4, defer: true };
-    const EIGHT: Arm = Arm { workers: 8, defer: true };
-    const TITLE: Arm = Arm { workers: 6, defer: false };
+    const SIX: Arm = Arm { workers: 6, defer: true, first: false };
+    const FOUR: Arm = Arm { workers: 4, ..SIX };
+    const EIGHT: Arm = Arm { workers: 8, ..SIX };
+    const TITLE: Arm = Arm { defer: false, ..SIX };
+    const FIRST: Arm = Arm { first: true, ..SIX };
 
     /// Plays `secs` seconds of frames as `frame` gives them (ms, draws) for
     /// the arm in effect and the second since the start.
@@ -258,27 +263,29 @@ mod tests {
 
     fn tune() -> (Tune, Instant, u64) {
         let at = Instant::now();
-        (Tune::new(at, arms(6, 32)), at, 0)
+        (Tune::new(at, arms(6, 32, false)), at, 0)
     }
 
     #[test]
     fn the_arms_are_the_usual_two_fewer_two_more_and_the_titles_threads() {
-        assert_eq!(arms(6, 32), [SIX, FOUR, EIGHT, TITLE]);
+        assert_eq!(arms(6, 32, false), [SIX, FOUR, EIGHT, TITLE, FIRST]);
+        // Asked for by hand, running first is the untuned way.
+        assert_eq!((arms(6, 32, true)[0], arms(6, 32, true)[4]), (FIRST, SIX));
         // A small pool has no fewer to try, and none goes past the most.
-        assert_eq!(arms(2, 32).iter().map(|a| a.workers).collect::<Vec<_>>(), [2, 4, 2]);
-        assert_eq!(arms(8, 8).iter().map(|a| a.workers).collect::<Vec<_>>(), [8, 6, 8]);
+        assert_eq!(arms(2, 32, false).iter().map(|a| a.workers).collect::<Vec<_>>(), [2, 4, 2, 2]);
+        assert_eq!(arms(8, 8, false).iter().map(|a| a.workers).collect::<Vec<_>>(), [8, 6, 8, 8]);
     }
 
     #[test]
     fn the_fastest_arm_is_kept_and_the_untuned_one_runs_first() {
         let (mut t, mut at, mut drawn) = tune();
         assert_eq!(t.arm(), SIX);
-        let r = play(&mut t, &mut at, &mut drawn, 60.0, |arm, _| {
+        let r = play(&mut t, &mut at, &mut drawn, 75.0, |arm, _| {
             (if arm == EIGHT { 34.0 } else if arm == FOUR { 45.0 } else if arm == TITLE { 38.0 } else { 41.0 }, 8000)
         });
         assert_eq!(r.len(), 1, "{r:?}");
         assert_eq!(r[0].chosen, EIGHT);
-        assert_eq!(r[0].found.len(), 3);
+        assert_eq!(r[0].found.len(), 4);
         assert!(r[0].found.iter().all(|f| f.pairs == PAIRS && (f.usual_ms - 41.0).abs() < 0.5), "{r:?}");
         assert_eq!(t.arm(), EIGHT);
     }
@@ -287,7 +294,7 @@ mod tests {
     fn with_nothing_clearly_better_the_untuned_arm_stays() {
         let (mut t, mut at, mut drawn) = tune();
         // Two percent better is inside the margin.
-        let r = play(&mut t, &mut at, &mut drawn, 60.0, |arm, _| (if arm == EIGHT { 40.2 } else { 41.0 }, 8000));
+        let r = play(&mut t, &mut at, &mut drawn, 75.0, |arm, _| (if arm == EIGHT { 40.2 } else { 41.0 }, 8000));
         assert_eq!(r[0].chosen, SIX, "{r:?}");
         assert_eq!(t.arm(), SIX);
     }
@@ -295,7 +302,7 @@ mod tests {
     #[test]
     fn a_shorter_mean_with_uneven_frames_loses() {
         let (mut t, mut at, mut drawn) = tune();
-        let r = play(&mut t, &mut at, &mut drawn, 80.0, |arm, s| {
+        let r = play(&mut t, &mut at, &mut drawn, 100.0, |arm, s| {
             let long = ((s * 1000.0) as u64 / 40).is_multiple_of(2);
             (if arm == EIGHT { if long { 60.0 } else { 18.0 } } else { 41.0 }, 8000)
         });
@@ -306,7 +313,7 @@ mod tests {
     fn a_load_that_rises_through_the_trial_favours_no_arm() {
         let (mut t, mut at, mut drawn) = tune();
         // Every arm the same; frames 40% longer by the end.
-        let r = play(&mut t, &mut at, &mut drawn, 60.0, |_, s| (36.0 + s * 0.25, 7000 + (s * 40.0) as u64));
+        let r = play(&mut t, &mut at, &mut drawn, 75.0, |_, s| (36.0 + s * 0.25, 7000 + (s * 40.0) as u64));
         assert_eq!(r[0].chosen, SIX, "{r:?}");
         assert!(r[0].found.iter().all(|f| (f.ratio - 1.0).abs() < 0.02), "{r:?}");
     }
@@ -316,7 +323,7 @@ mod tests {
         let (mut t, mut at, mut drawn) = tune();
         let menu = play(&mut t, &mut at, &mut drawn, 90.0, |_, _| (16.7, 16));
         assert!(menu.is_empty(), "{menu:?}");
-        let r = play(&mut t, &mut at, &mut drawn, 60.0, |arm, _| (if arm == FOUR { 30.0 } else { 41.0 }, 8000));
+        let r = play(&mut t, &mut at, &mut drawn, 75.0, |arm, _| (if arm == FOUR { 30.0 } else { 41.0 }, 8000));
         assert_eq!(r[0].chosen, FOUR, "{r:?}");
     }
 
@@ -324,7 +331,7 @@ mod tests {
     fn unlike_pairs_are_tried_again_and_too_few_decide_nothing() {
         let (mut t, mut at, mut drawn) = tune();
         // The load doubles and halves every second: hardly a pair compares.
-        let r = play(&mut t, &mut at, &mut drawn, 100.0, |arm, s| {
+        let r = play(&mut t, &mut at, &mut drawn, 130.0, |arm, s| {
             let heavy = (s as u64).is_multiple_of(2);
             (if arm == EIGHT { 20.0 } else { 41.0 }, if heavy { 12_000 } else { 4000 })
         });
@@ -338,9 +345,9 @@ mod tests {
     fn the_choice_is_held_then_tried_again() {
         let (mut t, mut at, mut drawn) = tune();
         let fast_eight = |arm: Arm, _| (if arm == EIGHT { 34.0 } else { 41.0 }, 8000);
-        assert_eq!(play(&mut t, &mut at, &mut drawn, 60.0, fast_eight).len(), 1);
+        assert_eq!(play(&mut t, &mut at, &mut drawn, 75.0, fast_eight).len(), 1);
         // Later the load changes and four is best: found at the next trial.
-        let r = play(&mut t, &mut at, &mut drawn, HOLD.as_secs_f64() + 60.0, |arm, _| (if arm == FOUR { 30.0 } else { 41.0 }, 8000));
+        let r = play(&mut t, &mut at, &mut drawn, HOLD.as_secs_f64() + 75.0, |arm, _| (if arm == FOUR { 30.0 } else { 41.0 }, 8000));
         assert_eq!(r.len(), 1, "{r:?}");
         assert_eq!(t.arm(), FOUR);
     }

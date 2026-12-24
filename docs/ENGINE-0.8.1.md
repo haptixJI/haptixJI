@@ -45,6 +45,13 @@ pairs. If nothing is, it keeps six. A trial takes about 40 seconds of play and
 repeats after four minutes. The log lists every option's frame time
 (`deferred lists (tune)`), so one run measures the PC.
 
+It also tries `LARP_THIN_BOOST=2` (a box of its own, off by default): the thread
+a submission waits for runs at the highest normal priority class step instead of
+one below it. On a CPU of twelve threads or fewer the engine lets the game's own
+threads go up to that same lower step, so a frame could wait for a translator
+that is itself waiting for a core. Every 300 frames the log also says how long
+submissions waited a frame, asleep or translating themselves.
+
 Not known: whether any option beats six. A result of "six stays" is possible.
 
 ### What we changed in the ported code
@@ -68,9 +75,16 @@ Left out on purpose: sun shadows, colour filter, tree LOD, draw scale up to
 not have. Read-ahead prefetches compressed data; its gain on an SSD with a filled
 decoded-data store is likely small.
 
+## First run on a PC (2026-12-24, build 44: 0.8.1 with every switch off)
+
+One PC only: 6 cores with twelve threads, RTX 3080 10 GB. It started, compiled its pipelines in under 90 seconds,
+loaded a save and ran about 70 seconds in the city until it was closed. 24 to 27 rendered frames a second at
+8,000 to 9,300 draws. The wait for list translation was a median 29 of 80 ms in a stutter. Not a matched comparison
+with 0.7.7, and the picture was not checked.
+
 ## Not measured
 
-Nothing here was run on a PC. CI compiles and runs the unit tests only. Before
+The switches above were not run on a PC. CI compiles and runs the unit tests only. Before
 anyone changes a default, compare it against build 38 as in
 `docs/development/performance.md`, with matched scenes and visual checks.
 

@@ -328,12 +328,12 @@ def test_switches_set_env_and_strip_stale(tmp_path):
 
 def test_engine_081_switches_set_env_and_strip_stale(tmp_path):
     c = make_install(tmp_path)
-    keys = ("LARP_THIN_TUNE", "LARP_FAST_CPU_JOBS", "LARP_LOAD_BOOST", "LARP_STREAM_LOOKAHEAD", "LARP_STREAM_REACH")
+    keys = ("LARP_THIN_TUNE", "LARP_THIN_BOOST", "LARP_FAST_CPU_JOBS", "LARP_LOAD_BOOST", "LARP_STREAM_LOOKAHEAD", "LARP_STREAM_REACH")
     plain = launch.play_command(c, OPTIONS, base={k: "9" for k in keys}).env
     assert not any(k in plain for k in keys)
-    c.exp_auto_tune = c.exp_fast_cpu_jobs = c.exp_load_boost = c.exp_textures_ahead = c.exp_textures_reach = True
+    c.exp_auto_tune = c.exp_helpers_first = c.exp_fast_cpu_jobs = c.exp_load_boost = c.exp_textures_ahead = c.exp_textures_reach = True
     env = launch.play_command(c, OPTIONS, base={}).env
-    assert [env[k] for k in keys] == ["1", "1", "1", "1.5", "1.5"]
+    assert [env[k] for k in keys] == ["1", "2", "1", "1", "1.5", "1.5"]
 
 
 def test_stream_suggestion_only_for_cards_the_engine_leaves_alone():

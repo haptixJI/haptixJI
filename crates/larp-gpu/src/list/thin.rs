@@ -148,6 +148,51 @@ fn tuning() -> bool {
     *ON.get_or_init(|| opt_in_flag(std::env::var("LARP_THIN_TUNE").ok().as_deref()))
 }
 
+/// `LARP_THIN_BOOST=2` (haptixJI, off when unset): a thread of ours that a
+/// submission waits for runs at `HIGHEST`, not `ABOVE_NORMAL`. The title's own
+/// threads go up to `ABOVE_NORMAL` on a small CPU, so at the same priority the
+/// frame waits for its translator while that one waits its turn on a core.
+/// Only for the time of the wait, as the boost is ([`PriorityMode::Demand`]).
+fn helpers_first_asked() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_THIN_BOOST").is_ok_and(|v| v.trim() == "2"))
+}
+
+/// What [`tune`] turned round of [`helpers_first_asked`].
+static HELPERS_FIRST_FLIPPED: AtomicBool = AtomicBool::new(false);
+
+fn helpers_first() -> bool {
+    helpers_first_asked() != HELPERS_FIRST_FLIPPED.load(Relaxed)
+}
+
+/// With [`tuning`], what the submissions waited for since the last line in the
+/// log: all of it, asleep and translating themselves (us), and their count.
+static WAITED: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+/// Frames between those lines.
+const WAITED_FRAMES: u64 = 300;
+
+fn note_waited(total_us: u64, sleep_us: u64, inline_us: u64) {
+    for (sum, n) in WAITED.iter().zip([total_us, sleep_us, inline_us, 1]) {
+        sum.fetch_add(n, Relaxed);
+    }
+}
+
+fn report_waited(arm: tune::Arm) {
+    static FRAMES: AtomicU64 = AtomicU64::new(0);
+    if !(FRAMES.fetch_add(1, Relaxed) + 1).is_multiple_of(WAITED_FRAMES) {
+        return;
+    }
+    let [total, sleep, inline, submissions] = [0, 1, 2, 3].map(|i| WAITED[i].swap(0, Relaxed) as f64 / WAITED_FRAMES as f64);
+    tracing::info!(
+        wait_ms = format_args!("{:.2}", total / 1e3),
+        asleep_ms = format_args!("{:.2}", sleep / 1e3),
+        translating_ms = format_args!("{:.2}", inline / 1e3),
+        submissions = format_args!("{submissions:.1}"),
+        ?arm,
+        "deferred lists (tune): what submissions waited, a frame"
+    );
+}
+
 static TUNE: Mutex<Option<tune::Tune>> = Mutex::new(None);
 /// Translating threads at work at most: those past it sleep ([`start`]).
 /// Every thread there is, unless [`tune`] says otherwise.
@@ -160,7 +205,7 @@ fn worker_limit() -> usize {
 fn tune_frame(now: std::time::Instant) {
     let mut tune = held(&TUNE);
     let tune = tune.get_or_insert_with(|| {
-        let arms = tune::arms(usual_threads(), threads());
+        let arms = tune::arms(usual_threads(), threads(), helpers_first_asked());
         tracing::info!(?arms, "deferred lists (tune): trying these in turn, the first being untuned");
         tune::Tune::new(now, arms)
     });
@@ -168,11 +213,14 @@ fn tune_frame(now: std::time::Instant) {
     let arm = tune.arm();
     WORKER_LIMIT.store(arm.workers, Release);
     DEFERRING.store(arm.defer, Relaxed);
+    HELPERS_FIRST_FLIPPED.store(arm.first != helpers_first_asked(), Relaxed);
+    report_waited(arm);
     let Some(report) = report else { return };
     for f in &report.found {
         tracing::info!(
             workers = f.arm.workers,
             ours = f.arm.defer,
+            first = f.arm.first,
             pairs = f.pairs,
             better_in = f.wins,
             score_over_untuned = format_args!("{:.3}", f.ratio),
@@ -184,6 +232,7 @@ fn tune_frame(now: std::time::Instant) {
     tracing::info!(
         workers = report.chosen.workers,
         ours = report.chosen.defer,
+        first = report.chosen.first,
         "deferred lists (tune): kept for the next {} s",
         tune::HOLD.as_secs()
     );
@@ -1019,7 +1068,11 @@ fn set_thread_priority_os(handle: usize, is_self: bool, above_normal: bool) -> b
     } else {
         return false;
     };
-    let level = if above_normal { THREAD_PRIORITY_ABOVE_NORMAL } else { THREAD_PRIORITY_NORMAL };
+    let level = if above_normal {
+        THREAD_PRIORITY_ABOVE_NORMAL + i32::from(helpers_first())
+    } else {
+        THREAD_PRIORITY_NORMAL
+    };
     // SAFETY: `target` is either this thread's pseudo-handle or a live worker handle.
     unsafe { SetThreadPriority(target, level) != 0 }
 }
@@ -2217,6 +2270,7 @@ fn submitted_prefix(lists: &[This], mut send: Option<impl FnOnce(&[This])>) -> V
     let mut send_us = 0;
     let thin_t0 = std::time::Instant::now();
     let threshold = trace_us();
+    let timed = threshold != 0 || tuning();
     let prioritize = early_priority();
     let by_size = largest_first();
     let demand_boost = priority_mode() == PriorityMode::Demand;
@@ -2275,7 +2329,7 @@ fn submitted_prefix(lists: &[This], mut send: Option<impl FnOnce(&[This])>) -> V
             }
         }
         let mut run_inline = |rec: Arc<Recording>| {
-            let start = (threshold != 0).then(std::time::Instant::now);
+            let start = timed.then(std::time::Instant::now);
             rec.run_guarded();
             if let Some(start) = start {
                 inline_us += start.elapsed().as_micros() as u64;
@@ -2338,7 +2392,7 @@ fn submitted_prefix(lists: &[This], mut send: Option<impl FnOnce(&[This])>) -> V
             let target = gap.unwrap_or(&pending[0]);
             let inner = held(&target.inner);
             if !target.done() && !(gap.is_some() && target.cut.load(Acquire)) {
-                let start = (threshold != 0).then(std::time::Instant::now);
+                let start = timed.then(std::time::Instant::now);
                 let notified = target.wait_for_change(inner, true, std::time::Duration::from_millis(5));
                 if !notified {
                     check_ready = true;
@@ -2360,6 +2414,9 @@ fn submitted_prefix(lists: &[This], mut send: Option<impl FnOnce(&[This])>) -> V
     out.truncate(prefix.written);
     let total_us = (thin_t0.elapsed().as_micros() as u64).saturating_sub(send_us);
     crate::host::note_hitch_us(crate::host::HITCH_THIN_WAIT, total_us);
+    if tuning() {
+        note_waited(total_us, sleep_us, inline_us);
+    }
     if threshold != 0 && total_us >= threshold {
         tracing::info!(
             total_us, closed_us, inline_us, sleep_us, inline_lists, waits, incomplete,
