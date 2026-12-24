@@ -53,8 +53,13 @@ jobs:
           if (-not $dxc) { throw "dxc.exe not found" }
           "DXC=$($dxc.FullName)" >> $env:GITHUB_ENV
           $env:DXC = $dxc.FullName
-          cargo test --locked -p larp-gpu --lib -- cardmem pipeline::make
+          cargo test --locked -p larp-gpu --lib -- cardmem pipeline::make pipeline::manifest lookahead
           if ($LASTEXITCODE -ne 0) { throw "cargo test failed" }
+          # The hook table and the opt-in job functions and band rule (0.8.1 branch).
+          cargo test --locked -p larp-game --lib -- hooks
+          if ($LASTEXITCODE -ne 0) { throw "cargo test (larp-game hooks) failed" }
+          cargo test --locked -p larp --bin vodka -- native_jobs stream_band_tests
+          if ($LASTEXITCODE -ne 0) { throw "cargo test (larp native_jobs, stream_band) failed" }
 
   build:
     if: inputs.mode == 'build'
